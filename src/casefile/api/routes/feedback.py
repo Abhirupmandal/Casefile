@@ -29,6 +29,14 @@ APPROVER_OR_ADMIN_ROLES = (
     Role.ADMIN,
 )
 
+# Matching the /api/v1/evaluations/active-learning/export guard: bulk export of
+# training exemplars stays supervisor/admin, so this alias cannot be used to
+# obtain a dataset the equivalent evaluations route denies.
+EXPORT_ROLES = (
+    Role.CLAIM_SUPERVISOR,
+    Role.ADMIN,
+)
+
 
 @router.get("", response_model=FeedbackListResponse)
 def list_feedback(
@@ -44,7 +52,7 @@ def list_feedback(
 
 @router.get("/export", response_model=FeedbackExportResponse)
 def export_feedback(
-    principal: Annotated[Principal, Depends(require_roles(*APPROVER_OR_ADMIN_ROLES))],
+    principal: Annotated[Principal, Depends(require_roles(*EXPORT_ROLES))],
     service: Annotated[ApiService, Depends(get_api_service)],
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
     offset: Annotated[int, Query(ge=0)] = 0,

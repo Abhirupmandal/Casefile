@@ -236,6 +236,19 @@ class TestActiveLearningExporterAndDrift:
         with pytest.raises(ValueError, match="Unredacted SSN"):
             exporter.verify_no_pii(leaky)
 
+    def test_verify_no_pii_ignores_card_like_uuid_identifiers(self) -> None:
+        """UUIDs can contain four digit groups and must not read as a card number."""
+        exporter = ActiveLearningExporter()
+        clean = ActiveLearningExemplar(
+            exemplar_id="18201090-3904-4833-b896-ee7ee491681c",
+            claim_id="11112222-3333-4444-8888-999900001111",
+            approval_id=str(uuid4()),
+            category="OTHER",
+            adjuster_notes="Card on file: [REDACTED_FINANCIAL]",
+            created_at=datetime.now(UTC).isoformat(),
+        )
+        assert exporter.verify_no_pii(clean) is True
+
     def test_drift_analyzer_calculates_agreement_and_drift(self) -> None:
         analyzer = DriftAnalyzer(drift_threshold=0.85)
 

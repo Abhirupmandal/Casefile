@@ -9,6 +9,7 @@ Provides:
 
 from __future__ import annotations
 
+import json
 import re
 from typing import Any
 from uuid import UUID
@@ -84,8 +85,22 @@ class ActiveLearningExporter:
         return exemplars
 
     def verify_no_pii(self, exemplar: ActiveLearningExemplar) -> bool:
-        """Assert that no unredacted email, SSN, credit card, or raw phone numbers exist."""
-        payload_str = exemplar.model_dump_json()
+        """Assert that no unredacted email, SSN, credit card, or raw phone numbers exist.
+
+        Only the human-authored fields are scanned. Identifier fields are
+        UUIDs, and a UUID such as ``18201090-3904-4833-b896-...`` contains four
+        digit groups that satisfy the credit-card pattern, which made this
+        check fail non-deterministically instead of on a real leak.
+        """
+        payload_str = json.dumps(
+            {
+                "adjuster_notes": exemplar.adjuster_notes,
+                "overridden_recommendation": exemplar.overridden_recommendation,
+                "sanitized_context": exemplar.sanitized_context,
+            },
+            default=str,
+            sort_keys=True,
+        )
 
         # Check for unredacted SSN
         if re.search(r"\b\d{3}-\d{2}-\d{4}\b", payload_str):
