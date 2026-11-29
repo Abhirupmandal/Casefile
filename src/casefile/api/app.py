@@ -16,6 +16,7 @@ from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import Engine
 
@@ -40,6 +41,28 @@ from casefile.api.routes import (
 )
 from casefile.api.service import ApiService
 from casefile.config import AppConfig, load_config
+
+_STATIC_DIR = Path(__file__).parent / "static"
+_SWAGGER_UI_DIR = _STATIC_DIR / "swagger"
+
+# Vendored Swagger UI page: every asset is same-origin, and the initializer is an
+# external script rather than an inline one, so the default CSP
+# (script-src 'self') is satisfied without loosening it or reaching a CDN.
+_SWAGGER_UI_HTML = """<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>CASEFILE API - OpenAPI</title>
+    <link rel="stylesheet" href="/swagger-static/swagger-ui.css" />
+  </head>
+  <body>
+    <div id="swagger-ui"></div>
+    <script src="/swagger-static/swagger-ui-bundle.js"></script>
+    <script src="/swagger-static/swagger-init.js"></script>
+  </body>
+</html>
+"""
 
 OPENAPI_TAGS = [
     {"name": "Health", "description": "Liveness and readiness probes."},
@@ -110,8 +133,10 @@ def create_app(
         ),
         version="0.1.0",
         openapi_tags=OPENAPI_TAGS,
-        docs_url="/docs",
-        redoc_url="/redoc",
+        # Both built-in explorers load assets from a CDN, which the app's CSP
+        # blocks; /docs is served below from vendored assets instead.
+        docs_url=None,
+        redoc_url=None,
         lifespan=app_lifespan,
     )
 
@@ -182,6 +207,20 @@ def create_app(
     ui_dist = Path("ui/dist")
     if ui_dist.exists() and (ui_dist / "index.html").exists():
         app.mount("/console", StaticFiles(directory=str(ui_dist), html=True), name="console")
+
+    # Interactive API explorer, served entirely from vendored assets so it works
+    # under the default Content-Security-Policy and without network access.
+    if _SWAGGER_UI_DIR.is_dir():
+        app.mount(
+            "/swagger-static",
+            StaticFiles(directory=str(_SWAGGER_UI_DIR)),
+            name="swagger-static",
+        )
+
+        @app.get("/docs", include_in_schema=False)
+        def swagger_ui() -> HTMLResponse:
+            """Render Swagger UI against the OpenAPI document at /openapi.json."""
+            return HTMLResponse(_SWAGGER_UI_HTML)
 
     return app
 
