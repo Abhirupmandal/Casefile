@@ -125,6 +125,10 @@ export const App: React.FC = () => {
             onSelectWorkflow={handleSelectWorkflow}
             onRefresh={refreshAll}
             loading={loading}
+            onNavigateTab={(tab) => {
+              setSelectedWorkflowId(null);
+              setCurrentTab(tab);
+            }}
           />
         )}
 
@@ -146,6 +150,10 @@ export const App: React.FC = () => {
             onDecide={handleDecideApproval}
             onSelectWorkflow={handleSelectWorkflow}
             onRefresh={refreshAll}
+            onNavigateTab={(tab) => {
+              setSelectedWorkflowId(null);
+              setCurrentTab(tab);
+            }}
           />
         )}
 

@@ -124,11 +124,11 @@ export interface ApprovalItemResponse {
   workflow_run_id: string;
   claim_id: string;
   status: 'PENDING' | 'APPROVED' | 'REJECTED' | 'EXPIRED' | 'CANCELLED';
-  requested_role: string;
+  required_role: string;
   requested_at: string;
   deadline: string;
-  reviewer_summary: string;
-  recommended_payout?: string | null;
+  recommendation_summary: string;
+  estimated_payout?: string | null;
   confidence: number;
 }
 
@@ -142,6 +142,10 @@ export interface OperationalMetricsResponse {
   average_cost_usd: string | null;
   evaluation_pass_rate: number | null;
   system_health: 'healthy' | 'unhealthy';
+  claimants_today?: number | null;
+  fraud_signals_detected?: number | null;
+  average_latency_ms?: number | null;
+  claim_approval_rate?: number | null;
 }
 
 export interface EvaluationCaseSummary {
@@ -182,7 +186,6 @@ export interface ReplayResponse {
   terminal_matched: boolean;
   deterministic_match: boolean;
   is_simulation: boolean;
-  simulated_at: string;
 }
 
 export interface HealthResponse {

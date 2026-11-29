@@ -51,8 +51,25 @@ cost, and show that a human — not the model — signed the decision".
 ## The Operations Console
 
 The console is served from the same process as the API (`/console`) and speaks
-only to the public REST surface — it holds no privileged side channel. Screens
-below are captured from a real local run (deterministic provider, six claims).
+only to the public REST surface — it holds no privileged side channel.
+
+The interface is a dark operations surface: a navy base with a faint instrument
+grid, glass panels, and one neon accent per signal family — violet for actions,
+cyan for identifiers, amber for work waiting on a human, green for healthy,
+red for failures. Figures are set in tabular monospace so columns line up, and
+every KPI and state badge carries a glyph as well as a colour, so hue is never
+the only cue. Motion is limited to short fades and switches off under
+`prefers-reduced-motion`; every control is keyboard reachable with a visible
+focus ring.
+
+The header holds the six screens — Overview, Workflows, Approvals, Replay
+Simulator, Evaluations, System Health — on one row, with the pending-approval
+count pinned to the Approvals tab, the live `/health` indicator, and the role
+selector that demonstrates server-side RBAC. Below roughly 1200px the header
+collapses to two rows.
+
+Screens below are captured from a real local run (deterministic provider, four
+claims sitting in `HUMAN_APPROVAL`).
 
 <table>
 <tr>
@@ -60,15 +77,15 @@ below are captured from a real local run (deterministic provider, six claims).
 <td width="50%"><img src="docs/images/console-workflows.png" alt="Workflows and claims registry with state, steps, rework and cost"></td>
 </tr>
 <tr>
-<td align="center"><sub><b>Overview</b> — in-flight runs, approvals, spend, eval pass rate</sub></td>
-<td align="center"><sub><b>Workflows</b> — registry with state, steps, rework cycles, cost</sub></td>
+<td align="center"><sub><b>Overview</b> — five KPI cards: in-flight runs, pending approvals, completed claims, average cost per run, evaluation pass rate</sub></td>
+<td align="center"><sub><b>Workflows</b> — searchable registry with state badges, steps, rework cycles and cost</sub></td>
 </tr>
 <tr>
 <td width="50%"><img src="docs/images/console-workflow-detail.png" alt="Workflow detail: state machine progression and append-only transition log"></td>
 <td width="50%"><img src="docs/images/console-approvals.png" alt="Human-in-the-loop approval queue with required role and estimated payout"></td>
 </tr>
 <tr>
-<td align="center"><sub><b>Workflow detail</b> — state progression, transition log, agent/tool/checkpoint tabs</sub></td>
+<td align="center"><sub><b>Workflow detail</b> — state progression, append-only transition log, plus agent execution, tool invocation, checkpoint and budget tabs</sub></td>
 <td align="center"><sub><b>Approvals</b> — role-aware queue, payout, confidence, deadline</sub></td>
 </tr>
 <tr>
@@ -76,8 +93,8 @@ below are captured from a real local run (deterministic provider, six claims).
 <td width="50%"><img src="docs/images/console-evaluations.png" alt="Evaluation benchmark with scenario matrix and per-scenario outcomes"></td>
 </tr>
 <tr>
-<td align="center"><sub><b>Replay</b> — re-execute from checkpoints without side effects</sub></td>
-<td align="center"><sub><b>Evaluations</b> — 15 recorded scenarios, path accuracy, containment</sub></td>
+<td align="center"><sub><b>Replay</b> — re-execute from checkpoints without side effects, with a determinism verdict</sub></td>
+<td align="center"><sub><b>Evaluations</b> — 15 recorded scenarios, path accuracy, approval safety, failure containment</sub></td>
 </tr>
 <tr>
 <td width="50%"><img src="docs/images/console-health.png" alt="Liveness and dependency readiness probes"></td>
@@ -88,6 +105,59 @@ below are captured from a real local run (deterministic provider, six claims).
 <td></td>
 </tr>
 </table>
+
+---
+
+## Program flow
+
+How the program moves one claim from intake to a closed decision, at the level
+of modules rather than roles:
+
+```mermaid
+flowchart LR
+    A["Claim intake<br/>POST /api/v1/claims"] --> B["Supervisor<br/>route + budget pre-flight"]
+    B --> C["Extractor<br/>document_retrieval only"]
+    C --> D["Investigator<br/>typed tool registry"]
+    D --> E["Reviewer<br/>APPROVE / REJECT / REWORK"]
+    E -->|REWORK| D
+    E --> F["Approval gate<br/>HUMAN_APPROVAL"]
+    F --> G["Human decision<br/>APPROVED / REJECTED"]
+    B -.-> L[("Checkpoint ledger")]
+    C -.-> L
+    D -.-> L
+    E -.-> L
+    F -.-> L
+    L --> R["Replay and evaluation"]
+```
+
+1. **Intake** — `POST /api/v1/claims` validates the payload, opens a workflow run
+   in `RECEIVED`, and hands control to the supervisor. Batch and catastrophe
+   intake run the same path once per claim (`workflow/batch.py`).
+2. **Pre-flight** — the supervisor checks the budget envelope and writes the
+   first checkpoint before invoking any specialist, so a run that cannot afford
+   to start terminates cleanly instead of half-executing.
+3. **Extract** — the Extractor pulls documents through `document_retrieval`, the
+   only tool it may call, and returns a validated `ExtractionResult`; malformed
+   model output is retried, not trusted.
+4. **Investigate** — the Investigator works the typed tool registry: policy,
+   claim history, repair cost, fraud signals, documents, evidence. Authorization
+   is checked twice (agent allow-list, then registry), results are cached with
+   TTLs, and every call is recorded with its provenance.
+5. **Review** — the Reviewer reads both artefacts and returns APPROVE, REJECT or
+   REWORK with a confidence score and named gaps; REWORK sends the Investigator
+   back with written feedback, bounded by the rework ceiling.
+6. **Gate** — an APPROVE recommendation does not pay out. It becomes a
+   `HUMAN_APPROVAL` row carrying required role, estimated payout, confidence and
+   deadline; only an authorized human decision closes the run.
+7. **Persist** — every transition, agent execution, tool invocation and budget
+   movement lands in the checkpoint ledger, which is what replay and the audit
+   trail read back.
+8. **Replay and evaluate** — replay re-executes from a checkpoint with side
+   effects disabled and reports divergence; the evaluation harness drives the
+   same machinery over scripted scenarios and fails CI on drift.
+
+The CLI (`casefile run`, `casefile serve`, `casefile evaluate`) drives this same
+pipeline without the console; see [CLI](#cli) below.
 
 ---
 

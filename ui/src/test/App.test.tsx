@@ -50,11 +50,11 @@ describe('Operations Console UI Components', () => {
         workflow_run_id: 'wf-67890',
         claim_id: 'claim-abc',
         status: 'PENDING',
-        requested_role: 'CLAIM_REVIEWER',
+        required_role: 'CLAIM_REVIEWER',
         requested_at: new Date().toISOString(),
         deadline: new Date(Date.now() + 86400000).toISOString(),
-        reviewer_summary: 'Damaged front bumper estimate verified.',
-        recommended_payout: '1500.00',
+        recommendation_summary: 'Damaged front bumper estimate verified.',
+        estimated_payout: '1500.00',
         confidence: 0.95,
       },
     ];
@@ -67,6 +67,7 @@ describe('Operations Console UI Components', () => {
         onDecide={vi.fn()}
         onSelectWorkflow={vi.fn()}
         onRefresh={vi.fn()}
+        onNavigateTab={vi.fn()}
       />
     );
 
@@ -87,6 +88,7 @@ describe('Operations Console UI Components', () => {
         onDecide={vi.fn()}
         onSelectWorkflow={vi.fn()}
         onRefresh={vi.fn()}
+        onNavigateTab={vi.fn()}
       />
     );
 

@@ -159,7 +159,7 @@ export const ReplayView: React.FC<ReplayViewProps> = ({ workflows, initialReplay
           </div>
 
           <div style={{ fontSize: '0.8rem', color: 'var(--text-dim)', borderTop: '1px solid var(--border-subtle)', paddingTop: '1rem' }}>
-            Simulated at: {new Date(replayResult.simulated_at).toLocaleString()} | Original state untouched | Read-only ledger verified
+            Original state untouched | Read-only ledger verified
           </div>
         </div>
       )}
