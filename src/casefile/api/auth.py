@@ -242,6 +242,11 @@ class ProductionAuthProvider:
 class DevAuthProvider:
     """Deterministic development and test authentication provider."""
 
+    def __init__(self, *, allow_header_identity: bool = False) -> None:
+        # Header identity is an explicitly opt-in development convenience.
+        # It must never be enabled on a shared or internet-facing deployment.
+        self.allow_header_identity = allow_header_identity
+
     def authenticate(
         self,
         authorization: str | None = None,
@@ -289,17 +294,20 @@ class DevAuthProvider:
                 )
             return None
 
-        # 3. Explicit Header identity (used in tests and internal service mesh)
-        if x_principal_id and x_principal_role:
+        # 3. Explicit header identity (opt-in only; disabled by default)
+        if self.allow_header_identity and x_principal_id and x_principal_role:
+            principal_id = x_principal_id.strip()
+            if not principal_id:
+                return None
             try:
                 role_enum = Role(x_principal_role.upper())
             except ValueError:
                 return None
             perms = {p.value for p in ROLE_PERMISSIONS[role_enum]}
             return Principal(
-                principal_id=x_principal_id.strip(),
+                principal_id=principal_id,
                 role=role_enum,
-                display_name=x_principal_id.strip(),
+                display_name=principal_id,
                 auth_method="header_identity",
                 permissions=perms,
             )

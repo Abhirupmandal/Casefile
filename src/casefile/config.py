@@ -267,6 +267,14 @@ class AutoApprovalConfig(BaseModel):
     max_rework_cycles: int = Field(default=0, ge=0)
 
 
+class ProductionTokenConfig(BaseModel):
+    """A production bearer/API token mapped to a principal and role."""
+
+    principal_id: str = Field(..., min_length=1, max_length=200)
+    role: str = Field(..., min_length=1, max_length=50)
+    display_name: str = Field(default="", max_length=200)
+
+
 class ApiSecurityConfig(BaseModel):
     """Production API security and network parameters."""
 
@@ -286,6 +294,12 @@ class ApiSecurityConfig(BaseModel):
     max_request_body_bytes: int = Field(default=2 * 1024 * 1024, ge=1024)
     max_description_length: int = Field(default=10_000, ge=100)
     auth_mode: str = Field(default="development")
+    # Development authentication is refused unless explicitly enabled.
+    allow_dev_auth: bool = Field(default=False)
+    # Spoofable X-Principal-Id / X-Principal-Role identity is disabled by default.
+    allow_dev_header_auth: bool = Field(default=False)
+    # Production tokens may be supplied here or via CASEFILE_AUTH_TOKENS (JSON).
+    auth_tokens: dict[str, ProductionTokenConfig] = Field(default_factory=dict)
     enable_security_headers: bool = Field(default=True)
     content_security_policy: str = Field(
         default=(

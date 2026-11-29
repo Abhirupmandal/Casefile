@@ -12,14 +12,18 @@ Creates and configures the CASEFILE REST API:
 
 from __future__ import annotations
 
+import json
+import os
 from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
+from pydantic import ValidationError
 from sqlalchemy import Engine
 
+from casefile.api.auth import Role
 from casefile.api.dependencies import set_api_service, set_config
 from casefile.api.errors import register_error_handlers
 from casefile.api.middleware import ObservabilityMiddleware
@@ -40,7 +44,7 @@ from casefile.api.routes import (
     workflows_router,
 )
 from casefile.api.service import ApiService
-from casefile.config import AppConfig, load_config
+from casefile.config import AppConfig, ProductionTokenConfig, load_config
 
 _STATIC_DIR = Path(__file__).parent / "static"
 _SWAGGER_UI_DIR = _STATIC_DIR / "swagger"
@@ -97,6 +101,38 @@ OPENAPI_TAGS = [
 ]
 
 
+def _resolve_production_tokens(app_config: AppConfig) -> dict[str, tuple[str, Role, str]]:
+    """Build the production token map from config plus CASEFILE_AUTH_TOKENS."""
+    entries: dict[str, object] = dict(app_config.security.auth_tokens)
+    raw = os.environ.get("CASEFILE_AUTH_TOKENS", "").strip()
+    if raw:
+        try:
+            parsed = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            raise RuntimeError("CASEFILE_AUTH_TOKENS must contain valid JSON") from exc
+        if not isinstance(parsed, dict):
+            raise RuntimeError("CASEFILE_AUTH_TOKENS must be a JSON object")
+        entries.update(parsed)
+
+    principals: dict[str, tuple[str, Role, str]] = {}
+    for token, entry in entries.items():
+        if isinstance(entry, ProductionTokenConfig):
+            cfg = entry
+        elif isinstance(entry, dict):
+            try:
+                cfg = ProductionTokenConfig.model_validate(entry)
+            except ValidationError as exc:
+                raise RuntimeError(f"Invalid production token entry for {token!r}") from exc
+        else:
+            raise RuntimeError(f"Invalid production token entry for {token!r}")
+        try:
+            role = Role(cfg.role.upper())
+        except ValueError as exc:
+            raise RuntimeError(f"Invalid role {cfg.role!r} for production token {token!r}") from exc
+        principals[token] = (cfg.principal_id, role, cfg.display_name or cfg.principal_id)
+    return principals
+
+
 def create_app(
     engine: Engine | None = None,
     config: AppConfig | None = None,
@@ -140,17 +176,40 @@ def create_app(
         lifespan=app_lifespan,
     )
 
-    # Set authentication provider based on environment/config
+    # Set authentication provider based on environment/config.
     from casefile.api.auth import (
         DevAuthProvider,
         ProductionAuthProvider,
         set_auth_provider,
     )
 
-    if app_config.environment == "production" or app_config.security.auth_mode == "production":
-        set_auth_provider(ProductionAuthProvider())
+    production_mode = (
+        app_config.environment == "production" or app_config.security.auth_mode == "production"
+    )
+    if production_mode:
+        token_principals = _resolve_production_tokens(app_config)
+        if not token_principals:
+            raise RuntimeError(
+                "Production authentication is not configured. "
+                "Set CASEFILE_AUTH_TOKENS or security.auth_tokens before starting."
+            )
+        set_auth_provider(ProductionAuthProvider(token_principals=token_principals))
     else:
-        set_auth_provider(DevAuthProvider())
+        allow_dev_auth = (
+            app_config.security.allow_dev_auth
+            or app_config.environment == "test"
+            or os.environ.get("CASEFILE_ALLOW_DEV_AUTH", "").strip().lower()
+            in {"1", "true", "yes", "on"}
+        )
+        if not allow_dev_auth:
+            raise RuntimeError(
+                "Refusing to start with development authentication. "
+                "Set CASEFILE_ALLOW_DEV_AUTH=1 for local development, "
+                "or configure production authentication."
+            )
+        set_auth_provider(
+            DevAuthProvider(allow_header_identity=app_config.security.allow_dev_header_auth)
+        )
 
     # Observability & Tracing Middleware (inner)
     app.add_middleware(ObservabilityMiddleware)

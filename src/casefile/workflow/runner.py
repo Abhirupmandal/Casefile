@@ -62,6 +62,7 @@ from casefile.models.domain import (
     AuditEvent,
     AuditEventType,
     AuditResult,
+    Claim,
     HumanApprovalRequest,
     Money,
     Recommendation,
@@ -100,6 +101,20 @@ if TYPE_CHECKING:
     from casefile.tools.registry import ToolRegistry
 
 logger = logging.getLogger(__name__)
+
+
+def _trusted_claim_keys(claim: ClaimInput | Claim) -> tuple[str, str]:
+    """Return (policy_number, customer_id) from a trusted submitted claim.
+
+    ``WorkflowContext.claim`` holds either the API's ``ClaimInput`` or the
+    persisted domain ``Claim``. Both are trustworthy; model-extracted values
+    are not, because untrusted documents feed them.
+    """
+    if isinstance(claim, ClaimInput):
+        # ClaimInput carries the claimant name where a customer id would be;
+        # that is what claim history has always been looked up with.
+        return claim.policy_id, claim.claimant_name
+    return claim.policy_number, claim.customer_id
 
 
 class WorkflowRunner:
@@ -1223,22 +1238,30 @@ class WorkflowRunner:
         try:
             if self._tool_registry is not None:
                 registry = self._tool_registry
+                # Tool inputs are bound to the trusted submitted claim, never to
+                # model-extracted values that untrusted documents can influence.
                 lookups: list[tuple[str, dict[str, object]]] = [
-                    ("policy_lookup", {"policy_number": wf_ctx.extraction_result.policy_id}),
                     ("evidence_lookup", {"claim_ref": str(wf_ctx.claim_id)}),
-                    (
-                        "claim_history_lookup",
-                        {"customer_id": wf_ctx.extraction_result.claimant_name},
-                    ),
-                    (
-                        "repair_cost_lookup",
-                        {
-                            "estimate_ref": f"EST-{wf_ctx.extraction_result.policy_id}",
-                            "claim_ref": str(wf_ctx.claim_id),
-                        },
-                    ),
                     ("fraud_signal_lookup", {"claim_ref": str(wf_ctx.claim_id)}),
                 ]
+                if wf_ctx.claim is not None:
+                    trusted_policy, trusted_customer = _trusted_claim_keys(wf_ctx.claim)
+                    lookups[0:0] = [("policy_lookup", {"policy_number": trusted_policy})]
+                    lookups.append(
+                        (
+                            "claim_history_lookup",
+                            {"customer_id": trusted_customer},
+                        )
+                    )
+                    lookups.append(
+                        (
+                            "repair_cost_lookup",
+                            {
+                                "estimate_ref": f"EST-{trusted_policy}",
+                                "claim_ref": str(wf_ctx.claim_id),
+                            },
+                        )
+                    )
                 if self._parallel_tools:
 
                     def _do_lookup(item: tuple[str, dict[str, object]]) -> None:

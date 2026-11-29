@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import time
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 import structlog
@@ -144,7 +145,7 @@ class HttpPolicyServiceClient(ResilientHttpClient):
         super().__init__(service_name="policy_service", **kwargs)
 
     def get_policy(self, policy_number: str) -> dict[str, Any] | None:
-        resp = self.request("GET", f"/api/v1/policies/{policy_number}")
+        resp = self.request("GET", f"/api/v1/policies/{quote(policy_number, safe='')}")
         if resp.status_code == 404:
             return None
         try:
@@ -167,7 +168,9 @@ class HttpClaimsHistoryServiceClient(ResilientHttpClient):
 
     def get_claim_history(self, customer_id: str, limit: int = 10) -> list[dict[str, Any]]:
         resp = self.request(
-            "GET", f"/api/v1/customers/{customer_id}/claims", params={"limit": limit}
+            "GET",
+            f"/api/v1/customers/{quote(customer_id, safe='')}/claims",
+            params={"limit": limit},
         )
         if resp.status_code == 404:
             return []
@@ -190,7 +193,7 @@ class HttpRepairCostServiceClient(ResilientHttpClient):
         super().__init__(service_name="repair_cost_service", **kwargs)
 
     def get_damage_estimate(self, estimate_ref: str) -> dict[str, Any] | None:
-        resp = self.request("GET", f"/api/v1/estimates/{estimate_ref}")
+        resp = self.request("GET", f"/api/v1/estimates/{quote(estimate_ref, safe='')}")
         if resp.status_code == 404:
             return None
         try:
@@ -212,7 +215,7 @@ class HttpFraudScoringServiceClient(ResilientHttpClient):
         super().__init__(service_name="fraud_scoring_service", **kwargs)
 
     def get_fraud_signals(self, claim_ref: str) -> dict[str, Any] | None:
-        resp = self.request("GET", f"/api/v1/fraud-check/{claim_ref}")
+        resp = self.request("GET", f"/api/v1/fraud-check/{quote(claim_ref, safe='')}")
         if resp.status_code == 404:
             return None
         try:
@@ -234,7 +237,7 @@ class HttpDocumentStorageServiceClient(ResilientHttpClient):
         super().__init__(service_name="document_storage_service", **kwargs)
 
     def get_document(self, document_ref: str) -> dict[str, Any] | None:
-        resp = self.request("GET", f"/api/v1/documents/{document_ref}")
+        resp = self.request("GET", f"/api/v1/documents/{quote(document_ref, safe='')}")
         if resp.status_code == 404:
             return None
         try:
@@ -249,7 +252,7 @@ class HttpDocumentStorageServiceClient(ResilientHttpClient):
             ) from exc
 
     def get_documents_for_claim(self, claim_ref: str) -> list[dict[str, Any]]:
-        resp = self.request("GET", f"/api/v1/claims/{claim_ref}/documents")
+        resp = self.request("GET", f"/api/v1/claims/{quote(claim_ref, safe='')}/documents")
         if resp.status_code == 404:
             return []
         try:

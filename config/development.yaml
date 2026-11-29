@@ -125,3 +125,9 @@ human_approval:
   notification_channels:
     - email
     - slack
+
+# API Security
+# Development auth must be explicitly enabled; header identity stays disabled.
+security:
+  allow_dev_auth: true
+  allow_dev_header_auth: false
