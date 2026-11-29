@@ -94,6 +94,12 @@ select = [
 ]
 ignore = [
     "E501",  # line too long (handled by black)
+    # Ruff 0.17 added UP042 (use enum.StrEnum over `class X(str, Enum)`). Its own
+    # fixer is marked unsafe because StrEnum changes `str(member)` from
+    # "Class.MEMBER" to the bare value, which would alter serialized output.
+    # Migrating the 60 affected enums is a behaviour change that needs its own
+    # reviewed commit, not a dependency bump.
+    "UP042",
 ]
 
 [tool.ruff.lint.per-file-ignores]

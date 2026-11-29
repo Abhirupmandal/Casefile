@@ -863,9 +863,7 @@ class TestAlembicMigrationReversibility:
             # 2. Insert existing records into claims and human_approvals
             engine = create_engine(f"sqlite:///{db_path}")
             with engine.begin() as conn:
-                conn.execute(
-                    text(
-                        """
+                conn.execute(text("""
                         INSERT INTO claims (
                             claim_id, external_claim_id, policy_number, customer_id,
                             claim_type, status, claim_amount, currency, incident_date,
@@ -877,12 +875,8 @@ class TestAlembicMigrationReversibility:
                             '2026-01-02', 'Prior claim text', 'NORMAL', 'system',
                             CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
                         )
-                        """
-                    )
-                )
-                conn.execute(
-                    text(
-                        """
+                        """))
+                conn.execute(text("""
                         INSERT INTO human_approvals (
                             approval_id, workflow_run_id, claim_id, status,
                             requested_at, request_version, is_override
@@ -890,9 +884,7 @@ class TestAlembicMigrationReversibility:
                             'app-1111', 'wf-1111', 'c-1111', 'PENDING',
                             CURRENT_TIMESTAMP, 1, 0
                         )
-                        """
-                    )
-                )
+                        """))
             engine.dispose()
 
             # 3. Upgrade to 0009
