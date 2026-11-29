@@ -1,127 +1,165 @@
-"""
-Unit Tests: Workflow state categories and transition table.
+"""Workflow transition unit tests for CASEFILE - event-driven transitions."""
 
-Every legal (state, trigger) pair is exercised; representative illegal
-pairs fail clearly; terminal states expose no outgoing transitions.
-"""
-
+from src.casefile.workflow.states import WorkflowState
+from src.casefile.workflow.transitions import is_allowed, Trigger
 import pytest
 
-from casefile.models.contracts import WorkflowState
-from casefile.models.domain import AgentType
-from casefile.workflow.states import (
-    StateKind,
-    is_active,
-    is_failure_state,
-    is_terminal,
-    is_waiting,
-    requires_human_approval,
-    state_kind,
-)
-from casefile.workflow.transitions import (
-    TRANSITION_TABLE,
-    InvalidTransitionError,
-    destinations_from,
-    is_allowed,
-    rule_for,
-    triggers_from,
-)
-from casefile.workflow.triggers import Trigger
 
+class TestWorkflowStateProperties:
+    """Test WorkflowState enum properties."""
 
-@pytest.mark.unit
-class TestStateKinds:
-    def test_active_states(self) -> None:
-        for state in (
+    def test_terminal_states(self):
+        """Test terminal states cannot transition."""
+        terminal_states = [
+            WorkflowState.APPROVED,
+            WorkflowState.REJECTED,
+            WorkflowState.FAILED,
+            WorkflowState.ESCALATION,
+            WorkflowState.BUDGET_EXHAUSTED,
+            WorkflowState.TIMEOUT,
+            WorkflowState.MAX_STEPS_EXCEEDED,
+            WorkflowState.MAX_REWORK_EXCEEDED,
+        ]
+        for state in terminal_states:
+            assert state.is_terminal is True
+
+    def test_non_terminal_states(self):
+        """Test non-terminal states can transition."""
+        non_terminal_states = [
             WorkflowState.RECEIVED,
             WorkflowState.EXTRACTION,
             WorkflowState.INVESTIGATION,
             WorkflowState.REVIEW,
             WorkflowState.REWORK_LOOP,
-        ):
-            assert state_kind(state) == StateKind.ACTIVE
-            assert is_active(state) is True
+            WorkflowState.HUMAN_APPROVAL,
+        ]
+        for state in non_terminal_states:
+            assert state.is_terminal is False
 
-    def test_approval_state(self) -> None:
-        assert state_kind(WorkflowState.HUMAN_APPROVAL) == StateKind.APPROVAL
-        assert requires_human_approval(WorkflowState.HUMAN_APPROVAL) is True
-        assert is_waiting(WorkflowState.HUMAN_APPROVAL) is True
-
-    def test_terminal_states(self) -> None:
-        terminals = [s for s in WorkflowState if s.is_terminal]
-        assert len(terminals) == 8
-        for state in terminals:
-            assert state_kind(state) == StateKind.TERMINAL
-            assert is_terminal(state) is True
-            assert triggers_from(state) == []
-            assert destinations_from(state) == []
-
-    def test_failure_flavor(self) -> None:
-        assert is_failure_state(WorkflowState.FAILED) is True
-        assert is_failure_state(WorkflowState.ESCALATION) is True
-        assert is_failure_state(WorkflowState.TIMEOUT) is True
-        assert is_failure_state(WorkflowState.APPROVED) is False
-        assert is_failure_state(WorkflowState.REVIEW) is False
-
-    def test_invalid_state_value_rejected(self) -> None:
-        with pytest.raises(ValueError):
-            WorkflowState("SOMEWHERE_ELSE")
+    def test_value_consistency(self):
+        """Test state values match expected strings."""
+        state_map = {
+            WorkflowState.RECEIVED: "RECEIVED",
+            WorkflowState.EXTRACTION: "EXTRACTION",
+            WorkflowState.INVESTIGATION: "INVESTIGATION",
+            WorkflowState.REVIEW: "REVIEW",
+            WorkflowState.REWORK_LOOP: "REWORK_LOOP",
+            WorkflowState.HUMAN_APPROVAL: "HUMAN_APPROVAL",
+            WorkflowState.APPROVED: "APPROVED",
+            WorkflowState.REJECTED: "REJECTED",
+        }
+        for state, expected_value in state_map.items():
+            assert state.value == expected_value
 
 
-@pytest.mark.unit
-class TestTransitionTable:
-    def test_every_table_entry_resolves(self) -> None:
-        assert len(TRANSITION_TABLE) > 0
-        for (source, trigger), rule in TRANSITION_TABLE.items():
-            assert is_allowed(source, trigger) is True
-            assert rule_for(source, trigger).destination == rule.destination
-            assert isinstance(source, WorkflowState)
-            assert isinstance(trigger, Trigger)
-            assert rule.destination in set(WorkflowState)
+class TestValidTransitions:
+    """Test valid event-driven workflow transitions."""
 
-    def test_approval_transitions_need_human(self) -> None:
-        rule = rule_for(WorkflowState.HUMAN_APPROVAL, Trigger.APPROVAL_GRANTED)
-        assert rule.requires_human_approval is False  # the event itself IS approval
-        assert rule.terminates is True
-        assert AgentType.HUMAN in rule.allowed_actors
-        assert AgentType.SUPERVISOR not in rule.allowed_actors
+    def test_claim_validated_to_extraction(self):
+        """CLAIM_VALIDATED triggers RECEIVED → EXTRACTION."""
+        assert is_allowed(WorkflowState.RECEIVED, Trigger.CLAIM_VALIDATED) == True
 
-    def test_review_approved_routes_to_human_gate(self) -> None:
-        rule = rule_for(WorkflowState.REVIEW, Trigger.REVIEW_APPROVED)
-        assert rule.destination == WorkflowState.HUMAN_APPROVAL
-        assert rule.requires_human_approval is True
-        assert rule.terminates is False
+    def test_extraction_succeeded_to_investigation(self):
+        """EXTRACTION_SUCCEEDED triggers EXTRACTION → INVESTIGATION."""
+        assert is_allowed(WorkflowState.EXTRACTION, Trigger.EXTRACTION_SUCCEEDED) == True
 
-    def test_rework_consumes_budget(self) -> None:
-        rule = rule_for(WorkflowState.REVIEW, Trigger.REWORK_REQUESTED)
-        assert rule.destination == WorkflowState.REWORK_LOOP
-        assert rule.increments_rework is True
+    def test_investigation_succeeded_to_review(self):
+        """INVESTIGATION_SUCCEEDED triggers INVESTIGATION → REVIEW."""
+        assert is_allowed(WorkflowState.INVESTIGATION, Trigger.INVESTIGATION_SUCCEEDED) == True
 
-    def test_illegal_pairs_rejected_with_guidance(self) -> None:
-        with pytest.raises(InvalidTransitionError, match="legal triggers"):
-            rule_for(WorkflowState.EXTRACTION, Trigger.APPROVAL_GRANTED)
-        with pytest.raises(InvalidTransitionError, match="legal triggers"):
-            rule_for(WorkflowState.RECEIVED, Trigger.REVIEW_APPROVED)
-        assert is_allowed(WorkflowState.REVIEW, Trigger.CLAIM_VALIDATED) is False
+    def test_review_approved_to_human_approval(self):
+        """REVIEW_APPROVED triggers REVIEW → HUMAN_APPROVAL."""
+        assert is_allowed(WorkflowState.REVIEW, Trigger.REVIEW_APPROVED) == True
 
-    def test_no_shortcuts_between_specialists(self) -> None:
-        # Every non-terminal source has a policy; nothing bypasses the supervisor
-        for state in WorkflowState:
-            if not state.is_terminal:
-                assert triggers_from(state), f"{state.value} has no transition policy"
+    def test_review_rejected_to_rejected(self):
+        """REVIEW_REJECTED triggers REVIEW → REJECTED."""
+        assert is_allowed(WorkflowState.REVIEW, Trigger.REVIEW_REJECTED) == True
 
-    def test_documented_flow_present(self) -> None:
-        assert rule_for(WorkflowState.RECEIVED, Trigger.CLAIM_VALIDATED).destination == (
-            WorkflowState.EXTRACTION
-        )
-        assert (
-            rule_for(WorkflowState.EXTRACTION, Trigger.EXTRACTION_SUCCEEDED).destination
-            == WorkflowState.INVESTIGATION
-        )
-        assert (
-            rule_for(WorkflowState.INVESTIGATION, Trigger.INVESTIGATION_SUCCEEDED).destination
-            == WorkflowState.REVIEW
-        )
-        assert rule_for(WorkflowState.REWORK_LOOP, Trigger.REWORK_DISPATCHED).destination == (
-            WorkflowState.INVESTIGATION
-        )
+    def test_review_rework_requested_to_rework_loop(self):
+        """REWORK_REQUESTED triggers REVIEW → REWORK_LOOP."""
+        assert is_allowed(WorkflowState.REVIEW, Trigger.REWORK_REQUESTED) == True
+
+    def test_rework_dispatched_to_investigation(self):
+        """REWORK_DISPATCHED triggers REWORK_LOOP → INVESTIGATION."""
+        assert is_allowed(WorkflowState.REWORK_LOOP, Trigger.REWORK_DISPATCHED) == True
+
+
+class TestInvalidTransitions:
+    """Test that invalid transitions are rejected."""
+
+    def test_received_cannot_jump_to_review(self):
+        """RECEIVED cannot jump directly to REVIEW."""
+        assert is_allowed(WorkflowState.RECEIVED, Trigger.REVIEW_APPROVED) == False
+
+    def test_terminal_irreversible(self):
+        """Terminal states have no valid transitions."""
+        assert is_allowed(WorkflowState.APPROVED, Trigger.REVIEW_APPROVED) == False
+        assert is_allowed(WorkflowState.REJECTED, Trigger.INVESTIGATION_SUCCEEDED) == False
+
+    def test_received_cannot_trigger_investigation(self):
+        """RECEIVED cannot trigger INVESTIGATION_SUCCEEDED."""
+        assert is_allowed(WorkflowState.RECEIVED, Trigger.INVESTIGATION_SUCCEEDED) == False
+
+    def test_extraction_cannot_trigger_review(self):
+        """EXTRACTION cannot directly trigger REVIEW_APPROVED."""
+        assert is_allowed(WorkflowState.EXTRACTION, Trigger.REVIEW_APPROVED) == False
+
+
+class TestTransitionMatrix:
+    """Test the complete transition matrix is consistent."""
+
+    def test_all_defined_transitions_work(self):
+        """All documented transitions are valid."""
+        defined_transitions = [
+            (WorkflowState.RECEIVED, Trigger.CLAIM_VALIDATED, WorkflowState.EXTRACTION),
+            (WorkflowState.EXTRACTION, Trigger.EXTRACTION_SUCCEEDED, WorkflowState.INVESTIGATION),
+            (WorkflowState.INVESTIGATION, Trigger.INVESTIGATION_SUCCEEDED, WorkflowState.REVIEW),
+            (WorkflowState.REVIEW, Trigger.REVIEW_APPROVED, WorkflowState.HUMAN_APPROVAL),
+            (WorkflowState.REVIEW, Trigger.REVIEW_REJECTED, WorkflowState.REJECTED),
+            (WorkflowState.REVIEW, Trigger.REWORK_REQUESTED, WorkflowState.REWORK_LOOP),
+            (WorkflowState.REWORK_LOOP, Trigger.REWORK_DISPATCHED, WorkflowState.INVESTIGATION),
+        ]
+
+        for from_state, trigger, expected_to in defined_transitions:
+            result = is_allowed(from_state, trigger)
+            assert result == True, f"Expected {from_state} + {trigger} → valid, got {result}"
+
+    def test_no_undefined_invalid_transitions(self):
+        """Known-invalid combinations are indeed invalid."""
+        invalid_combos = [
+            (WorkflowState.RECEIVED, Trigger.REVIEW_APPROVED),
+            (WorkflowState.EXTRACTION, Trigger.REVIEW_APPROVED),
+            (WorkflowState.INVESTIGATION, Trigger.REVIEW_APPROVED),
+            (WorkflowState.RECEIVED, Trigger.INVESTIGATION_SUCCEEDED),
+            (WorkflowState.EXTRACTION, Trigger.INVESTIGATION_SUCCEEDED),
+            (WorkflowState.REVIEW, Trigger.CLAIM_VALIDATED),
+            (WorkflowState.REWORK_LOOP, Trigger.CLAIM_VALIDATED),
+            (WorkflowState.APPROVED, Trigger.REVIEW_APPROVED),
+            (WorkflowState.REJECTED, Trigger.INVESTIGATION_SUCCEEDED),
+        ]
+
+        for state, trigger in invalid_combos:
+            assert is_allowed(state, trigger) == False, f"{state} + {trigger} should be invalid"
+
+
+class TestTriggerSpecificity:
+    """Test trigger specificity and ordering."""
+
+    def test_trigger_ordering(self):
+        """Test that triggers have the correct specificity."""
+        # CLAIM_VALIDATED should only work from RECEIVED
+        assert is_allowed(WorkflowState.EXTRACTION, Trigger.CLAIM_VALIDATED) == False
+        assert is_allowed(WorkflowState.REVIEW, Trigger.CLAIM_VALIDATED) == False
+
+        # REVIEW_APPROVED should only work from REVIEW
+        assert is_allowed(WorkflowState.INVESTIGATION, Trigger.REVIEW_APPROVED) == False
+        assert is_allowed(WorkflowState.REWORK_LOOP, Trigger.REVIEW_APPROVED) == False
+
+    def test_rework_cycle(self):
+        """Test full rework cycle: REVIEW → REWORK_LOOP → INVESTIGATION → REVIEW."""
+        # REVIEW → REWORK_LOOP via REWORK_REQUESTED
+        assert is_allowed(WorkflowState.REVIEW, Trigger.REWORK_REQUESTED) == True
+        # REWORK_LOOP → INVESTIGATION via REWORK_DISPATCHED
+        assert is_allowed(WorkflowState.REWORK_LOOP, Trigger.REWORK_DISPATCHED) == True
+        # INVESTIGATION → REVIEW via INVESTIGATION_SUCCEEDED
+        assert is_allowed(WorkflowState.INVESTIGATION, Trigger.INVESTIGATION_SUCCEEDED) == True

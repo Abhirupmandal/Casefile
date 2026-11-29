@@ -83,21 +83,16 @@ export const Navbar: React.FC<NavbarProps> = (
             gap: '0.75rem',
           }}
         >
-          <div
+          <svg
+            aria-label="CASEFILE logo"
+            focusable="false"
             style={{
-              background:
-                'linear-gradient(135deg, #6366f1, #8b5cf6, #a78bfa)',
-              padding: '0.45rem',
-              borderRadius: 'var(--radius-md)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              boxShadow:
-                '0 0 20px rgba(99, 102, 241, 0.35), 0 0 0 1px rgba(167, 139, 250, 0.1)',
+              width: 28,
+              height: 28,
             }}
           >
-            <ShieldAlert size={20} color="#fff" />
-          </div>
+            <use href="/assets/casefile-logo.svg" />
+          </svg>
           <div>
             <div
               style={{
