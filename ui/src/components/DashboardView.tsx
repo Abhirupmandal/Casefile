@@ -90,21 +90,19 @@ const KPICard: React.FC<KPICardProps> = ({
         borderRadius: 'var(--radius-md)',
       }}
     >
+      <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+        <Icon key={icon.toString()} size={16} color={style.accent} />
+        <span style={{ fontSize: '0.75rem', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.05em', color: variant === 'danger' ? '#f87171' : 'var(--text-muted)' }}>{title}</span>
+      </div>
+
       <div
         style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          marginBottom: '0.75rem',
+          fontSize: '0.7rem',
+          color: variant === 'danger' ? '#f87171' : 'var(--text-dim)',
+          margin: '0.25rem 0 0.75rem',
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-          <Icon key={icon.toString()} size={20} color={style.accent} />
-          <span style={{ fontSize: '0.75rem', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.05em', color: variant === 'danger' ? '#f87171' : 'var(--text-muted)' }}>{title}</span>
-        </div>
-        <span style={{ fontSize: '0.7rem', color: variant === 'danger' ? '#f87171' : 'var(--text-dim)' }}>
-          {subtitle}
-        </span>
+        {subtitle}
       </div>
 
       <div

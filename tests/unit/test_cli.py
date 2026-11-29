@@ -2,7 +2,7 @@
 
 from click.testing import CliRunner
 
-import src.casefile.cli as cli_module
+from src.casefile.cli import main
 
 
 class TestCLI:
@@ -11,14 +11,14 @@ class TestCLI:
     def test_cli_help(self):
         """Test CLI shows help message."""
         runner = CliRunner()
-        result = runner.run(["--help"])
+        result = runner.invoke(main, ["--help"])
         assert result.exit_code == 0
         assert "Usage" in result.output
 
     def test_cli_version(self):
         """Test CLI version flag."""
         runner = CliRunner()
-        result = runner.run(["--version"])
+        result = runner.invoke(main, ["--version"])
         assert result.exit_code == 0
         assert "version" in result.output.lower()
 
@@ -29,12 +29,12 @@ class TestCLIBasic:
     def test_help_with_no_args(self):
         """Test CLI with --help works."""
         runner = CliRunner()
-        result = runner.run(["--help"])
+        result = runner.invoke(main, ["--help"])
         assert result.exit_code == 0
 
     def test_version_with_no_args(self):
         """Test CLI --version works."""
         runner = CliRunner()
-        result = runner.run(["--version"])
+        result = runner.invoke(main, ["--version"])
         assert result.exit_code == 0
         assert "version" in result.output.lower()
