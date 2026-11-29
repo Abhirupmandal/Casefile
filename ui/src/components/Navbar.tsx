@@ -1,7 +1,7 @@
 import React from 'react';
 import { UserRole } from '../types/api';
+import { CasefileMark } from './CasefileMark';
 import {
-  ShieldAlert,
   Activity,
   GitBranch,
   CheckCircle,
@@ -9,12 +9,6 @@ import {
   BarChart3,
   HeartPulse,
   UserCheck,
-  Settings,
-  MessageSquare,
-  LogOut,
-  Shield,
-  Clock,
-  Palette,
 } from 'lucide-react';
 
 interface NavbarProps {
@@ -80,51 +74,30 @@ export const Navbar: React.FC<NavbarProps> = (
           style={{
             display: 'flex',
             alignItems: 'center',
-            gap: '0.75rem',
+            gap: '0.65rem',
+            paddingRight: '1.1rem',
+            borderRight: '1px solid var(--border-subtle)',
           }}
         >
-          <svg
-            aria-label="CASEFILE logo"
-            focusable="false"
-            style={{
-              width: 28,
-              height: 28,
-            }}
-          >
-            <use href="/assets/casefile-logo.svg" />
-          </svg>
-          <div>
+          <CasefileMark size={26} />
+          <div style={{ lineHeight: 1.25 }}>
             <div
               style={{
-                fontWeight: 700,
-                fontSize: '1.1rem',
-                letterSpacing: '-0.02em',
-                display: 'flex',
-                alignItems: 'center',
-                gap: '0.5rem',
+                fontWeight: 600,
+                fontSize: '1.02rem',
+                letterSpacing: '-0.015em',
+                color: 'var(--text-main)',
               }}
             >
-              <span>CASEFILE</span>
-              <span
-                style={{
-                  fontSize: '0.65rem',
-                  padding: '0.1rem 0.4rem',
-                  borderRadius: 4,
-                  background: 'rgba(99, 102, 241, 0.2)',
-                  color: '#818cf8',
-                  fontWeight: 600,
-                }}
-              >
-                OPERATIONS CONSOLE
-              </span>
+              Casefile
             </div>
             <div
               style={{
-                fontSize: '0.75rem',
+                fontSize: '0.72rem',
                 color: 'var(--text-dim)',
               }}
             >
-              Multi-Agent Insurance Adjudication
+              Operations console
             </div>
           </div>
         </div>
@@ -149,22 +122,25 @@ export const Navbar: React.FC<NavbarProps> = (
                 onClick={() => onTabChange(tab.id)}
                 className="btn"
                 style={{
-                  background: active ? 'rgba(99, 102, 241, 0.15)' : 'transparent',
-                  color: active ? '#fff' : 'var(--text-muted)',
-                  border:
-                    active
-                      ? '1px solid var(--border-strong)'
-                      : '1px solid transparent',
+                  background: active ? 'var(--bg-surface)' : 'transparent',
+                  color: active ? 'var(--text-main)' : 'var(--text-muted)',
+                  border: '1px solid',
+                  borderColor: active
+                    ? 'var(--border-strong)'
+                    : 'transparent',
                   padding: '0.45rem 0.6rem',
                   fontSize: '0.85rem',
+                  fontWeight: active ? 500 : 400,
                   whiteSpace: 'nowrap',
                   flexShrink: 0,
+                  boxShadow: 'none',
                   transition: 'var(--transition-fast)',
                 }}
               >
                 <Icon
-                  size={16}
-                  color={active ? 'var(--accent-cyan)' : 'currentColor'}
+                  size={15}
+                  strokeWidth={active ? 2 : 1.75}
+                  color={active ? 'var(--accent-primary)' : 'currentColor'}
                 />
                 <span>{tab.label}</span>
                 {tab.badge !== undefined && (
@@ -201,54 +177,47 @@ export const Navbar: React.FC<NavbarProps> = (
           {/* Health indicator */}
           <div
             onClick={() => onTabChange('health')}
-            style={{
+                        style={{
               display: 'flex',
               alignItems: 'center',
-              gap: '0.35rem',
-              fontSize: '0.75rem',
-              color: isHealthy ? '#34d399' : '#fb7185',
-              background:
-                isHealthy
-                  ? 'rgba(16, 185, 129, 0.1)'
-                  : 'rgba(244, 63, 94, 0.1)',
-              border: `1px solid ${isHealthy
-                ? 'rgba(16, 185, 129, 0.25)'
-                : 'rgba(244, 63, 94, 0.25)'}`,
-              padding: '0.25rem 0.6rem',
+              gap: '0.4rem',
+              fontSize: '0.7rem',
+              color: 'var(--text-muted)',
+              background: 'transparent',
+              border: '1px solid var(--border-subtle)',
+              padding: '0.2rem 0.55rem',
               borderRadius: 'var(--radius-full)',
               cursor: 'pointer',
               transition: 'var(--transition-fast)',
             }}
             onMouseEnter={(e) => {
-              e.currentTarget.style.background = isHealthy
-                ? 'rgba(16, 185, 129, 0.2)'
-                : 'rgba(244, 63, 94, 0.2)';
-              e.currentTarget.style.borderColor = isHealthy
-                ? 'rgba(16, 185, 129, 0.35)'
-                : 'rgba(244, 63, 94, 0.35)';
+              e.currentTarget.style.borderColor = 'var(--border-strong)';
             }}
             onMouseLeave={(e) => {
-              e.currentTarget.style.background = isHealthy
-                ? 'rgba(16, 185, 129, 0.1)'
-                : 'rgba(244, 63, 94, 0.1)';
-              e.currentTarget.style.borderColor = isHealthy
-                ? 'rgba(16, 185, 129, 0.25)'
-                : 'rgba(244, 63, 94, 0.25)';
+              e.currentTarget.style.borderColor = 'var(--border-subtle)';
             }}
+            title={
+              isHealthy
+                ? 'All subsystems reporting healthy'
+                : 'One or more subsystems are degraded'
+            }
           >
             <span
               style={{
                 width: 6,
                 height: 6,
                 borderRadius: '50%',
-                background: isHealthy ? '#10b981' : '#f43f5e',
-                boxShadow:
+                background: isHealthy
+                  ? 'var(--accent-emerald)'
+                  : 'var(--accent-rose)',
+                boxShadow: `0 0 0 2px ${
                   isHealthy
-                    ? '0 0 6px #10b981'
-                    : '0 0 6px #f43f5e',
-            }}
+                    ? 'rgba(16, 185, 129, 0.18)'
+                    : 'rgba(244, 63, 94, 0.18)'
+                }`,
+              }}
             />
-            <span className="mono">
+            <span className="mono" style={{ letterSpacing: '0.02em' }}>
               {isHealthy ? 'ONLINE' : 'DEGRADED'}
             </span>
           </div>

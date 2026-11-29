@@ -86,9 +86,8 @@ const KPICard: React.FC<KPICardProps> = ({
       className="glass-panel"
       style={{
         padding: '1.25rem',
-        border: `1px solid ${style.border}`,
+        border: '1px solid var(--border-subtle)',
         borderRadius: 'var(--radius-md)',
-        background: style.bg,
       }}
     >
       <div
@@ -108,7 +107,16 @@ const KPICard: React.FC<KPICardProps> = ({
         </span>
       </div>
 
-      <div style={{ fontSize: '2rem', fontWeight: 700, color: style.accent, marginBottom: '0.25rem' }}>
+      <div
+        style={{
+          fontSize: '2rem',
+          fontWeight: 600,
+          letterSpacing: '-0.02em',
+          color: 'var(--text-main)',
+          fontVariantNumeric: 'tabular-nums',
+          marginBottom: '0.25rem',
+        }}
+      >
         {typeof value === 'number' ? value.toLocaleString() : value}
       </div>
     </div>
@@ -436,13 +444,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       <td>
                         <button
                           onClick={() => onSelectWorkflow(wf.workflow_run_id)}
-                          className="btn btn-info"
+                          className="btn btn-ghost"
                           style={{
-                            padding: '0.25rem 0.5rem',
-                            fontSize: '0.7rem',
-                            background: 'rgba(99, 102, 241, 0.1)',
-                            color: '#818cf8',
-                            border: '1px solid rgba(99, 102, 241, 0.3)',
+                            padding: '0.2rem 0.5rem',
+                            fontSize: '0.72rem',
                           }}
                         >
                           Inspect

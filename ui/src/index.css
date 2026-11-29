@@ -63,11 +63,15 @@
   padding: 0;
 }
 
-/* Neon accent outline utility */
-@keyframes neon-glow {
-  0%, 100% { box-shadow: 0 0 20px rgba(99, 102, 241, 0.25); }
-  50% { box-shadow: 0 0 35px rgba(99, 102, 241, 0.45); }
-}
+/*
+ * Palette discipline.
+ *   --accent-primary (indigo)  structural: selection, focus, primary actions
+ *   --accent-cyan              measured values: identifiers, figures
+ *   --accent-emerald/amber/rose  status only, never decorative
+ *   --accent-purple/gold       unused; kept for extension, do not add uses
+ * One accent per control. Two accents in the same control is what makes an
+ * interface read as generated rather than designed.
+ */
 
 /* Reduced-motion preference */
 @media (prefers-reduced-motion: reduce) {
@@ -130,7 +134,9 @@ body::after {
 }
 
 .glass-panel:hover {
-  border-color: rgba(99, 102, 241, 0.2);
+  /* Neutral lift only: an accent-tinted border on every panel in a grid of
+     panels is the visual equivalent of all-caps. */
+  border-color: var(--border-strong);
 }
 
 .glass-panel:focus-within {
@@ -148,7 +154,7 @@ body::after {
 }
 
 .glass-panel-elevated:hover {
-  box-shadow: var(--shadow-lg), 0 0 0 1px var(--accent-primary), 0 8px 30px rgba(0, 0, 0, 0.45);
+  border-color: var(--border-strong);
 }
 
 .glass-panel-elevated:focus-within {
