@@ -20,7 +20,7 @@ from uuid import UUID, uuid4
 
 from fastapi import HTTPException, status
 from pydantic import ValidationError
-from sqlalchemy import Engine
+from sqlalchemy import Engine, text
 from sqlalchemy.orm import Session, sessionmaker
 
 from casefile.agents.deterministic import DeterministicProvider
@@ -364,6 +364,13 @@ def _recorded_float(source: dict[str, Any], key: str) -> float | None:
     if isinstance(value, bool) or not isinstance(value, int | float):
         return None
     return float(value)
+
+
+def _run_duration_seconds(run: WorkflowRunRecord) -> float | None:
+    """Measured wall-clock duration of a finished run, or None when unmeasurable."""
+    finished = run.completed_at or run.updated_at
+    seconds = (finished - run.started_at).total_seconds()
+    return seconds if seconds >= 0 else None
 
 
 def _evaluation_case_summary(raw: dict[str, Any]) -> EvaluationCaseSummary:
@@ -1450,8 +1457,27 @@ class ApiService:
                 )
             return AuditListResponse(events=items, total=len(items))
 
+    def _persistence_status(self) -> Literal["healthy", "unhealthy"]:
+        """Measure whether the persistence store answers during this request.
+
+        This is the same SQLite dependency ``/ready`` gates on. Cache and
+        tracing health are not probed here, so the value is a storage claim
+        rather than an assertion about the whole system.
+        """
+        try:
+            with self._engine.connect() as conn:
+                conn.execute(text("SELECT 1"))
+        except Exception:
+            logger.warning("Persistence probe failed while aggregating metrics", exc_info=True)
+            return "unhealthy"
+        return "healthy"
+
     def get_operational_metrics(self) -> OperationalMetricsResponse:
-        """Compute live system operational metrics."""
+        """Compute live system operational metrics from recorded state.
+
+        Counts come from the database and durations from recorded run
+        timestamps; nothing is filled in with a plausible-looking default.
+        """
         with self._uow() as uow:
             all_runs = uow.session.query(WorkflowRunRecord).all()
 
@@ -1459,6 +1485,7 @@ class ApiService:
             completed = 0
             failed = 0
             budget_exhausted = 0
+            durations: list[float] = []
 
             for r in all_runs:
                 st = WorkflowState(r.current_state)
@@ -1469,6 +1496,9 @@ class ApiService:
                         failed += 1
                     if r.termination_reason and "BUDGET" in r.termination_reason.upper():
                         budget_exhausted += 1
+                    duration = _run_duration_seconds(r)
+                    if duration is not None:
+                        durations.append(duration)
                 else:
                     active += 1
 
@@ -1486,7 +1516,7 @@ class ApiService:
                 failed_workflows=failed,
                 pending_approvals=pending,
                 budget_exhausted_workflows=budget_exhausted,
-                average_duration_seconds=3.4,
+                average_duration_seconds=(sum(durations) / len(durations) if durations else None),
                 average_cost_usd=(
                     float(eval_summary.average_cost)
                     if eval_summary.average_cost is not None
@@ -1494,7 +1524,7 @@ class ApiService:
                 ),
                 recent_failures_count=failed,
                 evaluation_pass_rate=eval_summary.pass_rate,
-                system_health="HEALTHY",
+                system_health=self._persistence_status(),
             )
 
     # ==================================================================

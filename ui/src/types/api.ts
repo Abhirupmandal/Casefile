@@ -138,10 +138,10 @@ export interface OperationalMetricsResponse {
   failed_workflows: number;
   pending_approvals: number;
   budget_exhausted_workflows: number;
-  average_duration_seconds: number;
+  average_duration_seconds: number | null;
   average_cost_usd: string | null;
   evaluation_pass_rate: number | null;
-  system_health: string;
+  system_health: 'healthy' | 'unhealthy';
 }
 
 export interface EvaluationCaseSummary {

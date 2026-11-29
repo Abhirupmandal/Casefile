@@ -61,7 +61,12 @@ from casefile.models.domain import (
     Recommendation,
     RecommendationType,
 )
-from casefile.models.persistence import RunBudgetEnvelopeRow, get_engine, init_db
+from casefile.models.persistence import (
+    RunBudgetEnvelopeRow,
+    WorkflowRunRecord,
+    get_engine,
+    init_db,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -1094,3 +1099,120 @@ def test_category_ac_e2e_complete_flow(client: TestClient) -> None:
     eval_resp = client.get("/api/v1/evaluations", headers=VIEWER_HEADERS)
     assert eval_resp.status_code == 200
     assert eval_resp.json()["total_cases"] == len(eval_resp.json()["cases"])
+
+
+# ======================================================================
+# Category AD: Operational Metric Provenance
+# ======================================================================
+def _record_run(
+    service: ApiService,
+    *,
+    state: str,
+    started_at: datetime,
+    finished_at: datetime | None,
+) -> None:
+    """Persist a run with explicit timestamps so its duration is known exactly."""
+    with service.session_factory() as session:
+        session.add(
+            WorkflowRunRecord(
+                workflow_run_id=str(uuid4()),
+                claim_id=str(uuid4()),
+                current_state=state,
+                step_count=1,
+                rework_count=0,
+                started_at=started_at,
+                updated_at=finished_at or started_at + timedelta(seconds=1),
+                completed_at=finished_at,
+                terminal_state=state if finished_at is not None else None,
+                termination_reason="APPROVAL_GRANTED" if finished_at is not None else None,
+                trace_id=uuid4().hex,
+            )
+        )
+        session.commit()
+
+
+def test_category_ad_average_duration_unknown_without_finished_runs(
+    client: TestClient,
+) -> None:
+    """AD: no finished run means no average, rather than a stand-in number."""
+    data = client.get("/api/v1/metrics", headers=VIEWER_HEADERS).json()
+    assert data["average_duration_seconds"] is None
+
+
+def test_category_ad_average_duration_is_measured_from_run_timestamps(
+    client: TestClient, api_service: ApiService
+) -> None:
+    """AD: the mean duration comes from recorded start and finish timestamps."""
+    start = datetime(2026, 5, 1, 12, 0, 0)
+    _record_run(
+        api_service,
+        state="APPROVED",
+        started_at=start,
+        finished_at=start + timedelta(seconds=10),
+    )
+    _record_run(
+        api_service,
+        state="REJECTED",
+        started_at=start,
+        finished_at=start + timedelta(seconds=20),
+    )
+    # An in-flight run has no final duration and must not skew the mean.
+    _record_run(
+        api_service,
+        state="INVESTIGATION",
+        started_at=start,
+        finished_at=None,
+    )
+
+    data = client.get("/api/v1/metrics", headers=VIEWER_HEADERS).json()
+    assert data["completed_workflows"] == 1
+    assert data["failed_workflows"] == 1
+    assert data["active_workflows"] == 1
+    assert data["average_duration_seconds"] == pytest.approx(15.0)
+
+
+def test_category_ad_system_health_reports_measured_persistence(client: TestClient) -> None:
+    """AD: system health is the outcome of a probe, not a fixed string."""
+    data = client.get("/api/v1/metrics", headers=VIEWER_HEADERS).json()
+    assert data["system_health"] == "healthy"
+
+
+def test_category_ad_system_health_reports_probe_failure(
+    client: TestClient, api_service: ApiService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """AD: an unreachable persistence store is reported as unhealthy."""
+
+    class _UnreachableEngine:
+        def connect(self) -> None:
+            raise RuntimeError("persistence store is unreachable")
+
+        def dispose(self) -> None:
+            return None
+
+    monkeypatch.setattr(api_service, "_engine", _UnreachableEngine())
+
+    data = client.get("/api/v1/metrics", headers=VIEWER_HEADERS).json()
+    assert data["system_health"] == "unhealthy"
+
+
+def test_category_ad_no_fabricated_operational_constants() -> None:
+    """AD: metrics cannot fall back to invented duration or health values."""
+    monitored = {"average_duration_seconds", "system_health"}
+    tree = ast.parse(_API_SERVICE_PATH.read_text(encoding="utf-8"))
+    functions = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.FunctionDef) and node.name == "get_operational_metrics"
+    ]
+    assert functions, "get_operational_metrics not found"
+
+    findings: list[str] = []
+    for function in functions:
+        for node in ast.walk(function):
+            if not isinstance(node, ast.Call):
+                continue
+            for keyword in node.keywords:
+                if keyword.arg in monitored and isinstance(keyword.value, ast.Constant):
+                    findings.append(f"line {keyword.value.lineno}: {keyword.arg}=<literal>")
+
+    assert not findings, "fabricated operational metrics: " + "; ".join(findings)

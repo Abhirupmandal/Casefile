@@ -363,13 +363,22 @@ class OperationalMetricsResponse(BaseModel):
     failed_workflows: int
     pending_approvals: int
     budget_exhausted_workflows: int
-    average_duration_seconds: float
+    average_duration_seconds: float | None = Field(
+        default=None,
+        description="Mean wall-clock seconds of finished runs; null when none has finished",
+    )
     average_cost_usd: float | None = Field(
         default=None, description="Recorded average cost; null when unrecorded"
     )
     recent_failures_count: int
     evaluation_pass_rate: float | None = None
-    system_health: str
+    system_health: Literal["healthy", "unhealthy"] = Field(
+        ...,
+        description=(
+            "Persistence reachability measured during this request, using the same "
+            "SQLite probe as /ready; cache and tracing health are not covered"
+        ),
+    )
 
 
 # ======================================================================

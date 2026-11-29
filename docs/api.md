@@ -71,6 +71,17 @@ API-submitted claims run deterministic agent doubles, so their token counts are 
 
 Evaluation costs follow the same rule. `GET /api/v1/evaluations` reads `cost_usd` per case and `estimated_cost_per_claim` from the report; when a value is absent, the field is `null` and `GET /api/v1/metrics` reports `average_cost_usd: null`. Nothing substitutes a placeholder rate.
 
+The report is read from the API process's working directory, falling back to the repository root. It is a local run artifact and is excluded from version control, so a fresh clone or a CI run that never executed the harness reports `total_cases: 0` — an empty result, not a baseline. Generate one with `python -m casefile.evaluation` (or `casefile evaluate --golden`) before relying on the endpoint.
+
+`GET /api/v1/metrics` aggregates recorded state only:
+
+| Field | Type | Measurement |
+|---|---|---|
+| `average_duration_seconds` | float or `null` | Mean wall-clock time of finished runs, from `started_at` to `completed_at` (falling back to the last update when a run has no completion timestamp); `null` when no run has finished |
+| `system_health` | `healthy` or `unhealthy` | Persistence reachability measured during the request with the same SQLite probe `/ready` uses; it is not a whole-system claim, and cache/tracing health stays with `/ready` and `casefile healthcheck` |
+| `average_cost_usd` | float or `null` | Recorded evaluation cost per claim; `null` when the report records none |
+| `evaluation_pass_rate` | float or `null` | Recorded or status-derived evaluation pass rate; `null` without a report |
+
 `GET /api/v1/workflows/{id}/agents` applies the same labelling per execution: each `tokens_summary` carries `usage_source` (`metered`, `synthetic`, or `unrecorded` when the execution recorded no provider), resolved from that execution's provider.
 
 Submitting a claim through `POST /api/v1/claims` captures one envelope per run, enforces it while the workflow executes and writes a budget snapshot when the run finishes, so status reports the limits that run was actually held to.
