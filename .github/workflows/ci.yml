@@ -99,6 +99,7 @@ jobs:
             -v \
             --tb=short \
             -m "unit"
+          poetry run pytest tests/unit/test_packaging.py -v --tb=short
         env:
           CASEFILE_ENV: test
 
