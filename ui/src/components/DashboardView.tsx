@@ -305,7 +305,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           <button
             onClick={() => setShowSubmitModal(true)}
             className="btn btn-primary"
-            style={{ boxShadow: '0 2px 10px rgba(99, 102, 241, 0.3)' }}
           >
             <PlusCircle size={16} />{' '}
             <span>Submit Claim</span>

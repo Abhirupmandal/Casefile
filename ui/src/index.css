@@ -13,7 +13,7 @@
   --accent-primary: #6366f1;
   --accent-primary-hover: #4f46e5;
   --accent-primary-glow: rgba(99, 102, 241, 0.35);
-  --accent-primary-gradient: linear-gradient(135deg, #6366f1, #8b5cf6);
+
 
   --accent-cyan: #06b6d4;
   --accent-cyan-hover: #0891b2;
@@ -28,7 +28,7 @@
   --accent-amber-glow: rgba(245, 158, 11, 0.3);
 
   --accent-rose: #f43f5e;
-  --accent-rose-hover: #e879f5;
+  --accent-rose-hover: #e11d48;
   --accent-rose-glow: rgba(244, 63, 94, 0.3);
 
   --accent-purple: #a855f7;
@@ -205,8 +205,9 @@ h1, h2, h3, h4, h5, h6 {
 }
 
 .btn:hover:not(:disabled) {
-  transform: translateY(-1px);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+  /* No translate on hover: a 1px lift on every control, including the nav tabs,
+     reads as template motion rather than feedback. */
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
 }
 
 .btn:active:not(:disabled) {
@@ -214,18 +215,22 @@ h1, h2, h3, h4, h5, h6 {
 }
 
 .btn-primary {
-  background: var(--accent-primary-gradient);
+  /* Flat indigo. A two-stop gradient plus a coloured glow is the single most
+     recognisable "generated dashboard" button, and it also lowers label
+     contrast at the light end of the ramp. */
+  background: var(--accent-primary);
   color: #ffffff;
-  box-shadow: 0 2px 12px rgba(99, 102, 241, 0.35);
+  border-color: var(--accent-primary);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
 }
 
 .btn-primary:hover:not(:disabled) {
-  background: linear-gradient(135deg, #8b5cf6, #6366f1);
-  box-shadow: 0 4px 18px rgba(99, 102, 241, 0.45);
+  background: var(--accent-primary-hover);
+  border-color: var(--accent-primary-hover);
 }
 
 .btn-primary:active:not(:disabled) {
-  transform: translateY(1px);
+  background: var(--accent-primary-hover);
 }
 
 .btn-secondary {
@@ -240,23 +245,26 @@ h1, h2, h3, h4, h5, h6 {
 }
 
 .btn-success {
-  background: linear-gradient(135deg, #10b981, #059669);
-  color: #ffffff;
-  box-shadow: 0 2px 12px rgba(16, 185, 129, 0.35);
+  background: var(--accent-emerald);
+  color: #05231a;
+  border-color: var(--accent-emerald);
+  font-weight: 600;
 }
 
 .btn-success:hover:not(:disabled) {
-  background: linear-gradient(135deg, #059669, #047857);
+  background: var(--accent-emerald-hover);
+  border-color: var(--accent-emerald-hover);
 }
 
 .btn-danger {
-  background: linear-gradient(135deg, #f43f5e, #e11d48);
+  background: var(--accent-rose);
   color: #ffffff;
-  box-shadow: 0 2px 12px rgba(244, 63, 94, 0.35);
+  border-color: var(--accent-rose);
 }
 
 .btn-danger:hover:not(:disabled) {
-  background: linear-gradient(135deg, #e11d48, #be123c);
+  background: var(--accent-rose-hover);
+  border-color: var(--accent-rose-hover);
 }
 
 .btn-ghost {
