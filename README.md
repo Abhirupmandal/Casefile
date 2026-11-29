@@ -6,7 +6,7 @@
 
 [![CI](https://github.com/Abhirupmandal/Casefile/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Abhirupmandal/Casefile/actions/workflows/ci.yml)
 [![Coverage: 90%](https://img.shields.io/badge/coverage-90%25-brightgreen.svg)](#quality-gates)
-[![Tests: 1,224](https://img.shields.io/badge/tests-1%2C224-brightgreen.svg)](#quality-gates)
+[![Tests: 1,230](https://img.shields.io/badge/tests-1%2C230-brightgreen.svg)](#quality-gates)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/downloads/)
 [![Types: mypy strict](https://img.shields.io/badge/types-mypy%20strict-informational.svg)](pyproject.toml)
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
@@ -312,7 +312,7 @@ sequenceDiagram
 | **Surface** | 14 routers / 45 route handlers under `/api/v1`, plus `/health`, `/ready`, `/console` |
 | **Budgets** | 7 dimensions: input/output/total tokens, cost, steps, wall clock, rework |
 | **Evaluation** | 30-case dataset + G01–G15 golden scenarios, checkpoint replay |
-| **Tests** | 1,224 across unit, integration, security and evaluation suites; 90% line coverage |
+| **Tests** | 1,230 across unit, integration, security and evaluation suites; 90% line coverage |
 
 ---
 
@@ -380,9 +380,11 @@ Production auth is selected by environment ([`docs/authentication.md`](docs/auth
 ## HTTP API
 
 Routers are mounted under `/api/v1`; the OpenAPI document is served at
-`/openapi.json`. (The bundled Swagger UI at `/docs` loads its assets from a CDN,
-which the application's Content-Security-Policy blocks — point any external
-OpenAPI viewer at `/openapi.json`, or use the console.)
+`/openapi.json` and explored interactively at `/docs`. Swagger UI is vendored
+and served from the same origin (`/swagger-static/*`) with an external
+initializer, so it runs under the application's strict Content-Security-Policy
+(`script-src 'self'`) and offline. ReDoc is disabled — it is CDN-hosted by
+default and would need the same treatment.
 
 <details>
 <summary><b>Route map</b> (45 handlers across 14 routers)</summary>
@@ -522,17 +524,18 @@ poetry run ruff check .
 poetry run mypy src tests          # strict mode, tests included
 poetry run pytest tests/unit -m unit
 poetry run pytest tests/integration
+poetry run pytest tests/security
 ```
 
 Measured on the current `main` (Python 3.11, deterministic provider):
 
 | Suite | Collected | Result |
 |---|---|---|
-| Unit (`-m unit`) | 965 | 627 passed, 338 deselected |
+| Unit (`-m unit`) | 971 | 633 passed, 338 deselected |
 | Integration | 141 | 139 passed, 2 skipped |
 | Security | 94 | 94 passed |
 | Evaluation | 24 | run inside the evaluation suite |
-| **All suites** | **1,224** | **1,222 passed, 2 skipped** |
+| **All suites** | **1,230** | **1,228 passed, 2 skipped** |
 | Line coverage | 14,119 statements | **90%** (1,470 missed) |
 
 Local notes:
@@ -543,8 +546,9 @@ Local notes:
 - `poetry run casefile evaluate` fails the process if any scenario regresses.
 - Coverage omits tests and migrations; reports go to `htmlcov/` and
   `coverage.xml` and are uploaded as a CI artifact.
-- `tests/security/` is not currently wired into the CI matrix — it is run
-  locally with `poetry run pytest tests/security`.
+- Unit, integration and security suites run as three separate CI jobs, so a
+  security regression fails the build on its own rather than hiding in a
+  combined run.
 
 ---
 
