@@ -57,7 +57,7 @@ def api_service_factory() -> Generator[Callable[..., ApiService], None, None]:
 
 
 def test_api_service_fraud_assessment_persisted(
-    api_service_factory: Callable[..., ApiService]
+    api_service_factory: Callable[..., ApiService],
 ) -> None:
     fraud_svc = FraudAssessmentService()
     svc: ApiService = api_service_factory(fraud_service=fraud_svc)

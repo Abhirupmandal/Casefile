@@ -53,16 +53,16 @@ click = "^8.1"
 [tool.poetry.group.dev.dependencies]
 # Testing
 pytest = "^8.3"
-pytest-asyncio = "^0.24"
-pytest-cov = "^5.0"
-pytest-mock = "^3.14"
+pytest-asyncio = "^1.5"
+pytest-cov = "^7.1"
+pytest-mock = "^3.17"
 faker = "^30.0"
 
 # Code quality
-ruff = "^0.6"
-black = "^24.8"
-mypy = "^1.11"
-pre-commit = "^3.8"
+ruff = "^0.17"
+black = "^26.10"
+mypy = "^2.4"
+pre-commit = "^4.7"
 
 # Type stubs
 types-redis = "^4.6"
@@ -94,6 +94,12 @@ select = [
 ]
 ignore = [
     "E501",  # line too long (handled by black)
+    # Ruff 0.17 added UP042 (use enum.StrEnum over `class X(str, Enum)`). Its own
+    # fixer is marked unsafe because StrEnum changes `str(member)` from
+    # "Class.MEMBER" to the bare value, which would alter serialized output.
+    # Migrating the 60 affected enums is a behaviour change that needs its own
+    # reviewed commit, not a dependency bump.
+    "UP042",
 ]
 
 [tool.ruff.lint.per-file-ignores]
