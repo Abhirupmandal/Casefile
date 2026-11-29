@@ -5,12 +5,23 @@
 **Multi-agent insurance claim adjudication where every decision is budgeted, checkpointed and replayable.**
 
 [![CI](https://github.com/Abhirupmandal/Casefile/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Abhirupmandal/Casefile/actions/workflows/ci.yml)
-[![Coverage: 83%](https://img.shields.io/badge/coverage-83%25-brightgreen.svg)](#quality-gates)
+[![Coverage: 90%](https://img.shields.io/badge/coverage-90%25-brightgreen.svg)](#quality-gates)
+[![Tests: 1,224](https://img.shields.io/badge/tests-1%2C224-brightgreen.svg)](#quality-gates)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/downloads/)
 [![Types: mypy strict](https://img.shields.io/badge/types-mypy%20strict-informational.svg)](pyproject.toml)
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 
+[What it does](#what-it-does) ·
+[Screens](#the-operations-console) ·
+[High-level design](#high-level-design-hld) ·
+[User workflow](#user-workflow) ·
+[Quick start](#quick-start) ·
+[API](#http-api) ·
+[Gates](#quality-gates)
+
 </div>
+
+---
 
 CASEFILE takes a claim from intake to a human-signed decision: documents are
 parsed, evidence is gathered through typed read-only tools, a reviewer
@@ -19,26 +30,275 @@ say. Agents talk to each other only through Pydantic contracts; the workflow
 runs under multi-dimensional budgets; every state transition is written to an
 append-only checkpoint ledger, so a finished run can be replayed step for step.
 
+It is built for the part of insurance automation that gets audited: not "can a
+model produce a recommendation", but "can you prove what happened, bound what it
+cost, and show that a human — not the model — signed the decision".
+
+## What it does
+
+| Capability | Behaviour |
+|---|---|
+| **Claim intake** | Single claim or catastrophe batch intake, with per-claim workflow runs |
+| **Evidence gathering** | Six read-only tools behind one typed registry: authorization, caching, rate limits, provenance |
+| **Adjudication** | Supervisor–worker agents produce a recommendation; rework loops carry written feedback |
+| **Human gate** | Every recommendation queues for an adjuster; only authorized roles can decide |
+| **Counter-offers** | Explicit negotiation objects (open → respond → settle / withdraw) rather than free-text replies |
+| **Replay** | Checkpoint-derived re-execution that reports divergence, with side effects disabled |
+| **Evaluation** | Scripted scenario harness + golden suite that fails the build when a decision drifts |
+| **Active learning** | Adjuster feedback captured, PII-sanitised, and exportable as training exemplars |
+| **Operations console** | React console for workflows, approvals, replay, evaluations and health |
+
+## The Operations Console
+
+The console is served from the same process as the API (`/console`) and speaks
+only to the public REST surface — it holds no privileged side channel. Screens
+below are captured from a real local run (deterministic provider, six claims).
+
+<table>
+<tr>
+<td width="50%"><img src="docs/images/console-overview.png" alt="Operations overview: active workflows, pending approvals, budget consumption"></td>
+<td width="50%"><img src="docs/images/console-workflows.png" alt="Workflows and claims registry with state, steps, rework and cost"></td>
+</tr>
+<tr>
+<td align="center"><sub><b>Overview</b> — in-flight runs, approvals, spend, eval pass rate</sub></td>
+<td align="center"><sub><b>Workflows</b> — registry with state, steps, rework cycles, cost</sub></td>
+</tr>
+<tr>
+<td width="50%"><img src="docs/images/console-workflow-detail.png" alt="Workflow detail: state machine progression and append-only transition log"></td>
+<td width="50%"><img src="docs/images/console-approvals.png" alt="Human-in-the-loop approval queue with required role and estimated payout"></td>
+</tr>
+<tr>
+<td align="center"><sub><b>Workflow detail</b> — state progression, transition log, agent/tool/checkpoint tabs</sub></td>
+<td align="center"><sub><b>Approvals</b> — role-aware queue, payout, confidence, deadline</sub></td>
+</tr>
+<tr>
+<td width="50%"><img src="docs/images/console-replay.png" alt="Deterministic replay simulator with side effects disabled"></td>
+<td width="50%"><img src="docs/images/console-evaluations.png" alt="Evaluation benchmark with scenario matrix and per-scenario outcomes"></td>
+</tr>
+<tr>
+<td align="center"><sub><b>Replay</b> — re-execute from checkpoints without side effects</sub></td>
+<td align="center"><sub><b>Evaluations</b> — 15 recorded scenarios, path accuracy, containment</sub></td>
+</tr>
+<tr>
+<td width="50%"><img src="docs/images/console-health.png" alt="Liveness and dependency readiness probes"></td>
+<td width="50%"><sub>Liveness (<code>/health</code>) and dependency readiness (<code>/ready</code>) are surfaced directly in the console so an operator sees storage and checkpoint health before adjudicating.</sub></td>
+</tr>
+<tr>
+<td align="center"><sub><b>System health</b> — process, database, unit-of-work, checkpoint checks</sub></td>
+<td></td>
+</tr>
+</table>
+
 ---
 
-## Not another LLM wrapper
+## High-level design (HLD)
 
-Giving a model a tool loop is easy. Making the loop safe to run in an insurance
-process takes structure. Each risk below is handled by a specific mechanism, and
-each mechanism is covered by tests and by the evaluation harness.
+### System context
 
-| Risk | Mechanism | Where |
+```mermaid
+flowchart TB
+    subgraph clients["Clients"]
+        OP["Operations Console<br/>React · served at /console"]
+        CLI["casefile CLI"]
+        UP["Upstream intake /<br/>policy systems"]
+    end
+
+    subgraph edge["API edge"]
+        API["FastAPI · /api/v1<br/>14 routers · 45 route handlers"]
+        AUTH["AuthN + RBAC<br/>DevAuth · ProductionAuth"]
+        MW["Middleware<br/>correlation IDs · rate limits ·<br/>audit · error envelope"]
+    end
+
+    subgraph orch["Workflow orchestration"]
+        SUP["Supervisor<br/>routing · termination"]
+        SM["State machine<br/>14 states · 8 terminal"]
+        BUD["Budget governor<br/>7 dimensions"]
+        CKPT["Checkpoint ledger<br/>+ deterministic replay"]
+        AG["Extractor → Investigator → Reviewer"]
+    end
+
+    subgraph domain["Domain services"]
+        GATE["Approval gate<br/>+ counter-offers"]
+        FRAUD["Fraud signals<br/>+ assessments"]
+        EVAL["Evaluation harness<br/>+ active learning"]
+        AUDIT["Immutable audit trail"]
+    end
+
+    subgraph platform["Platform"]
+        TOOLS["Tool registry<br/>6 read-only tools"]
+        DB[("SQLite / PostgreSQL<br/>system of record")]
+        REDIS[("Redis<br/>cache · rate limits")]
+        OTEL["OpenTelemetry<br/>traces · metrics · logs"]
+        LLM["LLM providers<br/>pluggable · deterministic in tests"]
+    end
+
+    OP --> API
+    CLI --> API
+    UP --> API
+    API --> AUTH --> MW --> SUP
+    SUP --> SM
+    SUP --> BUD
+    SUP --> AG
+    AG --> TOOLS
+    AG --> LLM
+    AG --> GATE
+    AG --> FRAUD
+    SUP --> CKPT
+    CKPT --> DB
+    TOOLS --> DB
+    BUD --> REDIS
+    GATE --> AUDIT
+    AUDIT --> DB
+    EVAL --> CKPT
+    EVAL --> AUDIT
+    SUP --> OTEL
+    GATE --> OTEL
+```
+
+### Layers and their responsibilities
+
+| Layer | Owns | Refuses to do |
 |---|---|---|
-| Agents call tools they should not | Per-agent `allowed_tools`, re-checked by `ToolRegistry` before execution | `src/casefile/agents/`, `src/casefile/tools/` |
-| External text hijacks the prompt | Untrusted content quarantined in versioned prompt templates, never concatenated into instructions | `src/casefile/agents/prompts.py` |
-| Malformed model output reaches state | Provider JSON → Pydantic validation → domain consistency checks, bounded retries | `src/casefile/agents/base.py` |
-| A loop burns tokens and dollars | Pre-flight budget check before every invocation across 7 dimensions; exhaustion is a terminal state | `src/casefile/budget/` |
-| A run cannot be explained afterwards | Append-only event log, checkpoint ledger, checkpoint-derived replay | `src/casefile/checkpoint/`, `src/casefile/workflow/` |
-| The model, not a human, approves | Reviewer only *recommends*; approval gate decides, and counter-offers are negotiated explicitly | `src/casefile/approval/` |
+| **API edge** (`api/`) | Routing, schemas, authn/authz, rate limits, error envelope | Reach into domain logic directly |
+| **Service** (`api/service.py`) | Transactions, orchestration of use cases, response assembly | Decide claim outcomes |
+| **Workflow** (`workflow/`) | State transitions, routing, budgets, checkpointing, batch execution | Contain domain judgment |
+| **Agents** (`agents/`) | Parsing, investigation, recommendation under typed contracts | Call unlisted tools, approve, or write state directly |
+| **Domain** (`approval/`, `fraud/`, `evaluation/`, `translation/`) | Policy, human gate, scoring, dataset export | Drive the workflow |
+| **Persistence** (`storage/`) | UnitOfWork repositories, SQLAlchemy mappings, migrations | Leak sessions into agents |
+| **Platform** (`tools/`, `cache/`, `observability/`) | Typed tool execution, caching, traces, metrics, logs | Hold business rules |
 
-**Tests never touch a real provider.** The whole suite runs on
-`DeterministicProvider`; the hosted LangChain adapter is constructed only when a
-provider key is configured.
+Three rules hold the design together:
+
+1. **Agents never touch state.** They return a validated contract; the workflow
+   applies it. A malformed or out-of-contract output is retried within budget,
+   then fails the run — it never reaches the database.
+2. **The supervisor performs no domain work.** It routes, enforces budgets and
+   guarantees termination. Judgment belongs to the specialists.
+3. **A human signs the outcome.** The reviewer *recommends*; the approval gate
+   *decides*. Nothing in the agent path can write a terminal `APPROVED`.
+
+### Runtime topology
+
+```mermaid
+flowchart LR
+    subgraph proc["CASEFILE process"]
+        UV["uvicorn<br/>FastAPI app"]
+        STATIC["Static assets<br/>/console"]
+    end
+    UV --> DB[("SQLite file<br/>or PostgreSQL")]
+    UV -. optional .-> REDIS[("Redis")]
+    UV -. spans .-> OTEL["OTel collector<br/>Jaeger / OTLP"]
+    UV -. model calls .-> PROVIDERS["LLM providers"]
+    UV -. optional .-> PROM["Prometheus scrape<br/>/api/v1/metrics"]
+```
+
+SQLite is the default system of record (ADR-011); PostgreSQL is supported for
+shared deployments (ADR-003). Redis is optional locally and provides cache and
+distributed rate limits (ADR-004). Model providers are pluggable (ADR-005) and
+the test suite never touches a real one.
+
+### Data and durability
+
+| Concern | Mechanism |
+|---|---|
+| Workflow state | `workflow_runs` + append-only transition records |
+| Decision trail | Immutable audit events, written in the same transaction as the change |
+| Resumability | Checkpoint ledger per step, with replay that reports divergence |
+| Cost control | Budget usage persisted per run, checked pre-flight before each invocation |
+| Human decisions | `human_approvals` with role requirements, deadlines and override flags |
+| Learning signal | `approval_feedback`, PII-sanitised at write time and re-verified at export |
+
+### Design decisions
+
+Architecture Decision Records live in [`docs/adr/`](docs/adr/):
+LangGraph orchestration (001), typed Pydantic contracts (002), PostgreSQL (003),
+Redis boundaries (004), provider-agnostic LLMs (005), checkpoint replay (006),
+budget enforcement (007), OpenTelemetry (008), human approval gate (009),
+evaluation strategy (010), SQLite local persistence (011).
+
+---
+
+## User workflow
+
+### Roles
+
+| Role | Can | Cannot |
+|---|---|---|
+| `VIEWER` | Read dashboards, metrics, evaluation results | Touch claims or approvals |
+| `OPERATOR` | Submit claims, batch intake, read workflows | Approve or reject |
+| `CLAIM_REVIEWER` | Decide queued approvals, file feedback | Export training datasets |
+| `SENIOR_REVIEWER` | Same as reviewer, senior queue | Export training datasets |
+| `CLAIM_SUPERVISOR` | Export datasets, oversee queues | — |
+| `ADMIN` | Full surface, including dataset export | — |
+
+Authorization is enforced server-side on every route; the console's role
+selector exists to *demonstrate* that enforcement, not to implement it.
+
+### End-to-end path
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor C as Claimant / intake system
+    actor A as Adjuster
+    participant K as Operations Console
+    participant API as FastAPI
+    participant S as Supervisor
+    participant W as Extractor · Investigator · Reviewer
+    participant G as Approval gate
+    participant L as Checkpoint ledger
+
+    C->>K: Submit claim (policy, incident, documents)
+    K->>API: POST /api/v1/claims
+    API->>S: Open run (RECEIVED)
+    S->>L: Checkpoint + budget pre-flight
+    S->>W: EXTRACTION — parse documents
+    W->>L: Checkpoint
+    S->>W: INVESTIGATION — typed tools only
+    W->>L: Checkpoint (tool provenance recorded)
+    S->>W: REVIEW — recommend APPROVE / REJECT / REWORK
+    alt REWORK
+        W-->>S: Feedback + missing evidence
+        S->>W: INVESTIGATION again (bounded by max rework)
+    end
+    W->>G: Recommendation + evidence bundle
+    G->>K: Pending approval (role, payout, deadline)
+    A->>K: Inspect, replay, read transition log
+    A->>G: POST /approvals/{id}/decision
+    G->>L: Terminal decision + feedback
+    API-->>C: APPROVED / REJECTED with explanation
+```
+
+### The adjuster's path, step by step
+
+1. **Overview** — see in-flight work, pending approvals and spend rate
+   (`console-overview.png`). A rising approval count with flat spend is the
+   normal shape of a healthy queue.
+2. **Approve or investigate** — open an approval (`console-approvals.png`). Each
+   row carries the required role, estimated payout and confidence, so a reviewer
+   sees *why* the case needs a human.
+3. **Inspect the run** — the detail view (`console-workflow-detail.png`) shows the
+   state progression and the append-only transition log, plus tabs for agent
+   executions, tool invocations, checkpoints and budget.
+4. **Replay before deciding** — the replay view (`console-replay.png`) re-executes
+   from persisted checkpoints with side effects disabled: no payouts, no
+   approvals, no live workflow mutation.
+5. **Decide and feed back** — the decision is written with the adjuster's
+   identity and reason, and a structured feedback record is sanitised and stored
+   for active learning.
+6. **Escalate or counter** — disputed amounts become counter-offer objects, which
+   are negotiated explicitly instead of being hidden in free text.
+
+### Exception paths
+
+| Situation | What the user sees | Terminal state |
+|---|---|---|
+| Reviewer asks for more evidence | Rework loop with written feedback (max 3) | `REWORK_LOOP` → or `MAX_REWORK_EXCEEDED` |
+| Tool failure during investigation | Contained error, run marked failed, no corrupt state | `FAILED` |
+| Budget exhausted | Pre-flight rejection, usage visible in the run | `BUDGET_EXHAUSTED` / `MAX_STEPS_EXCEEDED` / `TIMEOUT` |
+| Human rejects | Decision recorded with reason and adjuster identity | `REJECTED` |
+| Human approves | Payout path unlocked, audit trail closed | `APPROVED` |
+| Needs senior judgment | Handed up the role hierarchy | `ESCALATION` |
 
 ---
 
@@ -48,74 +308,17 @@ provider key is configured.
 |---|---|
 | **Agents** | Supervisor + Extractor, Investigator, Reviewer (supervisor–worker) |
 | **State machine** | 14 states, 8 of them terminal, with termination guarantees |
-| **Tools** | 6 read-only tools behind one typed registry (authorization, cache, rate limits) |
-| **Surface** | 13 routers / 37 OpenAPI routes under `/api/v1`, plus `/docs` and `/console` |
+| **Tools** | 6 read-only tools behind one typed registry (authorization, cache, rate limits, provenance) |
+| **Surface** | 14 routers / 45 route handlers under `/api/v1`, plus `/health`, `/ready`, `/console` |
 | **Budgets** | 7 dimensions: input/output/total tokens, cost, steps, wall clock, rework |
 | **Evaluation** | 30-case dataset + G01–G15 golden scenarios, checkpoint replay |
-| **Tests** | 1,195 across unit, integration, security and evaluation suites; 83% line coverage |
-
----
-
-## Architecture
-
-```
-                        ┌──────────────┐
-                        │  Supervisor  │
-                        │ orchestration│
-                        │   + budgets  │
-                        └──────┬───────┘
-                               │
-        ┌──────────────────────┼──────────────────────┐
-        ▼                      ▼                      ▼
-┌──────────────┐       ┌──────────────┐       ┌──────────────┐
-│  Extractor   │──────▶│ Investigator │──────▶│   Reviewer   │
-│ parse claim  │       │ gather proof │       │ recommend    │
-└──────────────┘       └──────────────┘       └──────┬───────┘
-                                                      │
-                              ┌───────────────────────┼──────────┐
-                              ▼                       ▼          ▼
-                        APPROVE                  REWORK      REJECT
-                              │                       │          │
-                              ▼                       └─▶ back   ▼
-                      HUMAN_APPROVAL                    to      REJECTED
-                              │                    Investigator
-                     ┌────────┴────────┐
-                     ▼                 ▼
-                 APPROVED           REJECTED
-```
-
-- **Orchestration**: LangGraph (`docs/adr/ADR-001-langgraph-orchestration.md`)
-- **Persistence**: SQLite as the system of record — checkpoints, event log, budget state
-- **Cache / rate limiting**: Redis, optional in tests and local runs
-- **Observability**: OpenTelemetry spans per agent invocation and tool call, metrics, structured logs
-
-The supervisor performs no domain logic: it routes, enforces budgets and
-guarantees that the workflow terminates. Specialists own the judgment.
-
-### What one claim actually does
-
-1. `POST /api/v1/claims` validates the payload and opens a workflow run (`RECEIVED`).
-2. Supervisor takes a budget pre-flight, transitions to `EXTRACTION` and calls the Extractor, which fetches documents through `document_retrieval` only.
-3. Investigator calls its authorized tools (`policy_lookup`, `claim_history_lookup`, `repair_cost_lookup`, `fraud_signal_lookup`, `document_retrieval`, `evidence_lookup`) and synthesizes findings.
-4. Reviewer evaluates evidence completeness and returns `APPROVE` / `REJECT` / `REWORK`. Rework loops back to the Investigator with written feedback, at most 3 times.
-5. Approval is queued for a human adjuster; the decision lands in the audit trail.
-6. Every hop wrote a checkpoint, so `POST /api/v1/workflows/{id}/replay` can re-execute the run and report any divergence.
-
-Two real trajectories from the evaluation run — one with a rework cycle, one
-where a tool failure is contained instead of corrupting state:
-
-```
-CASE-006  RECEIVED → EXTRACTION → INVESTIGATION → REVIEW → REWORK_LOOP
-          → INVESTIGATION → REVIEW → HUMAN_APPROVAL → APPROVED
-
-CASE-010  RECEIVED → EXTRACTION → INVESTIGATION → FAILED   (injected policy_lookup error)
-```
+| **Tests** | 1,224 across unit, integration, security and evaluation suites; 90% line coverage |
 
 ---
 
 ## Quick start
 
-**Prerequisites**: Python 3.11+, Poetry 2.4+, Docker (optional, for Redis and Jaeger).
+**Prerequisites**: Python 3.11+, Poetry 2.4+, Node 20+ (only for the console dev server), Docker (optional, for Redis and Jaeger).
 
 ```bash
 git clone https://github.com/Abhirupmandal/Casefile.git
@@ -129,6 +332,12 @@ poetry run casefile healthcheck
 poetry run casefile serve --reload   # API on http://127.0.0.1:8000, console at /console
 ```
 
+Console development (Vite dev server on :3000, proxying the API on :8000):
+
+```bash
+cd ui && npm install && npm run dev
+```
+
 Redis and Jaeger are optional for local work:
 
 ```bash
@@ -138,13 +347,19 @@ docker compose up -d redis jaeger   # Jaeger UI: http://localhost:16686
 Submit a claim and follow it:
 
 ```bash
-curl -s localhost:8000/api/v1/claims -H 'content-type: application/json' -d '{
+curl -s localhost:8000/api/v1/claims \
+  -H 'authorization: Bearer dev-operator-token' \
+  -H 'content-type: application/json' -d '{
   "policy_id": "POL-12345", "claimant_name": "Ada Lovelace",
   "incident_date": "2026-09-15", "claim_amount": "12450.00",
   "description": "Rear-end collision at a junction; bumper and boot damage.",
   "documents": ["claim_form.pdf", "police_report.pdf"]
 }'
 ```
+
+Local roles use developer bearer tokens (`dev-operator-token`,
+`dev-reviewer-token`, `dev-supervisor-token`, …) supplied by `DevAuthProvider`.
+Production auth is selected by environment ([`docs/authentication.md`](docs/authentication.md)).
 
 ---
 
@@ -164,11 +379,13 @@ curl -s localhost:8000/api/v1/claims -H 'content-type: application/json' -d '{
 
 ## HTTP API
 
-Everything is discoverable at `/docs` once the server is up. Routers are
-mounted under `/api/v1`.
+Routers are mounted under `/api/v1`; the OpenAPI document is served at
+`/openapi.json`. (The bundled Swagger UI at `/docs` loads its assets from a CDN,
+which the application's Content-Security-Policy blocks — point any external
+OpenAPI viewer at `/openapi.json`, or use the console.)
 
 <details>
-<summary><b>Full route list</b> (37 routes across 13 routers)</summary>
+<summary><b>Route map</b> (45 handlers across 14 routers)</summary>
 
 ```
 POST /api/v1/claims                              submit a claim
@@ -184,6 +401,8 @@ GET  /api/v1/workflows/{workflow_run_id}/history lifecycle event log
 GET  /api/v1/workflows/{workflow_run_id}/explain decision explanation
 GET  /api/v1/approvals                           pending human approvals
 POST /api/v1/approvals/{approval_id}/decision    approve / reject
+GET  /api/v1/approvals/{approval_id}/feedback    adjuster feedback for an approval
+POST /api/v1/approvals/{approval_id}/feedback    file structured feedback
 GET  /api/v1/workflows/{workflow_run_id}/checkpoints checkpoint metadata
 POST /api/v1/workflows/{workflow_run_id}/replay  deterministic replay
 GET  /api/v1/workflows/{workflow_run_id}/agents  agent execution telemetry
@@ -192,6 +411,10 @@ POST /api/v1/batches                             batch intake (alias of /claims/
 GET  /api/v1/batches/{batch_id}/...              status / claims / disaster / retry
 GET  /api/v1/evaluations                         evaluation summary
 GET  /api/v1/evaluations/cases/{case_id}         per-case evaluation detail
+GET  /api/v1/evaluations/active-learning/...     feedback / export / metrics
+GET  /api/v1/feedback                            all feedback (reviewer and above)
+GET  /api/v1/feedback/export                     sanitised exemplars (supervisor/admin)
+GET  /api/v1/feedback/metrics                    agreement + drift metrics
 GET  /api/v1/audit                               immutable audit trail
 GET  /api/v1/metrics                             operational dashboard metrics
 GET  /health, /ready                             liveness / readiness
@@ -199,9 +422,8 @@ GET  /health, /ready                             liveness / readiness
 
 </details>
 
-Authentication is environment-driven: `DevAuthProvider` locally,
-`ProductionAuthProvider` when `CASEFILE_ENV=production` or
-`security.auth_mode=production` (see `docs/authentication.md`).
+Errors use one envelope (`code`, `message`, `request_id`, `correlation_id`)
+so an operator can trace a failure from the console to the server logs.
 
 ---
 
@@ -269,7 +491,8 @@ poetry run python -m casefile.evaluation
 
 The harness replays checkpoints and compares outcomes, so a prompt or routing
 change that alters a decision surfaces as a scenario failure instead of silent
-drift. The last committed run (deterministic provider, `docs/evaluation-report.md`):
+drift. The last committed run (deterministic provider,
+[`docs/evaluation-report.md`](docs/evaluation-report.md)):
 
 | Measure | Result |
 |---|---|
@@ -291,7 +514,7 @@ measured against a labelled adjudication corpus. See
 
 ## Quality gates
 
-Every gate below runs in CI (`.github/workflows/ci.yml`) on `main` and `develop`:
+Every gate below runs in CI (`.github/workflows/ci.yml`) on `main`:
 
 ```bash
 poetry run black --check .
@@ -301,36 +524,68 @@ poetry run pytest tests/unit -m unit
 poetry run pytest tests/integration
 ```
 
-Measured on the current `main` (Python 3.11):
+Measured on the current `main` (Python 3.11, deterministic provider):
 
-| Suite | Result |
-|---|---|
-| Unit | 941 passed |
-| Integration | 139 passed, 2 skipped |
-| Security + evaluation | 115 passed |
-| Golden scenarios G01–G15 | 15 / 15 |
-| Line coverage | 83% (13,657 statements, 2,271 missed) |
+| Suite | Collected | Result |
+|---|---|---|
+| Unit (`-m unit`) | 965 | 627 passed, 338 deselected |
+| Integration | 141 | 139 passed, 2 skipped |
+| Security | 94 | 94 passed |
+| Evaluation | 24 | run inside the evaluation suite |
+| **All suites** | **1,224** | **1,222 passed, 2 skipped** |
+| Line coverage | 14,119 statements | **90%** (1,470 missed) |
 
 Local notes:
 
-- The full unit suite takes roughly 2–3 minutes; add `--no-cov` while iterating.
-- `tests/conftest.py` installs a network guard that blocks non-localhost sockets, so a test that silently reaches the internet fails loudly.
+- The full suite takes roughly 5–8 minutes; add `--no-cov` while iterating.
+- `tests/conftest.py` installs a network guard that blocks non-localhost sockets,
+  so a test that silently reaches the internet fails loudly.
 - `poetry run casefile evaluate` fails the process if any scenario regresses.
-- Coverage omits tests and migrations; reports go to `htmlcov/` and `coverage.xml` and are uploaded as a CI artifact.
+- Coverage omits tests and migrations; reports go to `htmlcov/` and
+  `coverage.xml` and are uploaded as a CI artifact.
+- `tests/security/` is not currently wired into the CI matrix — it is run
+  locally with `poetry run pytest tests/security`.
 
 ---
 
 ## Security model
 
-- **Agent-to-tool authorization** is enforced twice: each agent's `allowed_tools`, then `ToolRegistry` before execution ([`docs/tools.md`](docs/tools.md)).
-- **Prompt injection defense**: external content is quarantined in versioned prompts and never concatenated into instructions.
-- **LLM output validation**: malformed provider JSON is rejected by Pydantic and retried within a bounded budget; it never reaches workflow state.
+- **Agent-to-tool authorization** is enforced twice: each agent's `allowed_tools`,
+  then `ToolRegistry` before execution ([`docs/tools.md`](docs/tools.md)).
+- **Prompt injection defense**: external content is quarantined in versioned
+  prompts and never concatenated into instructions.
+- **LLM output validation**: malformed provider JSON is rejected by Pydantic and
+  retried within a bounded budget; it never reaches workflow state.
+- **Role-based access** is checked server-side per route, including bulk dataset
+  export; the console cannot widen its own privileges.
+- **PII handling**: adjuster feedback is sanitised at write time and re-verified
+  before any exemplar leaves the system.
 - **Audit trail**: an immutable event log backs every decision and approval.
 - **Secrets**: loaded from the environment, never logged or echoed in errors.
 
 Details in [`docs/security.md`](docs/security.md) and
-[`docs/threat-model.md`](docs/threat-model.md); reporting process in
-[`SECURITY.md`](SECURITY.md).
+[`SECURITY.md`](SECURITY.md); reporting process in [`SECURITY.md`](SECURITY.md).
+
+---
+
+## Not another LLM wrapper
+
+Giving a model a tool loop is easy. Making the loop safe to run in an insurance
+process takes structure. Each risk below is handled by a specific mechanism, and
+each mechanism is covered by tests and by the evaluation harness.
+
+| Risk | Mechanism | Where |
+|---|---|---|
+| Agents call tools they should not | Per-agent `allowed_tools`, re-checked by `ToolRegistry` before execution | `src/casefile/agents/`, `src/casefile/tools/` |
+| External text hijacks the prompt | Untrusted content quarantined in versioned prompt templates, never concatenated into instructions | `src/casefile/agents/prompts.py` |
+| Malformed model output reaches state | Provider JSON → Pydantic validation → domain consistency checks, bounded retries | `src/casefile/agents/base.py` |
+| A loop burns tokens and dollars | Pre-flight budget check before every invocation across 7 dimensions; exhaustion is a terminal state | `src/casefile/budget/` |
+| A run cannot be explained afterwards | Append-only event log, checkpoint ledger, checkpoint-derived replay | `src/casefile/checkpoint/`, `src/casefile/workflow/` |
+| The model, not a human, approves | Reviewer only *recommends*; approval gate decides, and counter-offers are negotiated explicitly | `src/casefile/approval/` |
+
+**Tests never touch a real provider.** The whole suite runs on
+`DeterministicProvider`; the hosted LangChain adapter is constructed only when a
+provider key is configured.
 
 ---
 
@@ -341,11 +596,11 @@ casefile/
 ├── src/casefile/
 │   ├── agents/          # Supervisor, Extractor, Investigator, Reviewer
 │   ├── api/             # FastAPI app, routers, schemas, auth, middleware
-│   ├── approval/        # Human approval gate, counter-offers
+│   ├── approval/        # Human approval gate, counter-offers, feedback
 │   ├── budget/          # Multi-dimensional budgets and enforcement
 │   ├── cache/           # Redis-backed caching, rate limiting
 │   ├── checkpoint/      # Checkpoint ledger, resume, deterministic replay
-│   ├── evaluation/      # Dataset, golden scenarios, reporters
+│   ├── evaluation/      # Dataset, golden scenarios, reporters, active learning
 │   ├── fraud/           # Fraud signals and assessments
 │   ├── models/          # Pydantic contracts, workflow states
 │   ├── observability/   # Tracing, metrics, structured logging
@@ -354,9 +609,10 @@ casefile/
 │   ├── translation/     # Multilingual claim handling
 │   └── workflow/        # Engine, runner, nodes, batch orchestration, hooks
 ├── tests/               # unit / integration / security / evaluation
-├── docs/                # Architecture, ADRs, per-phase completion reports
+├── docs/                # Architecture, ADRs, HLD, per-phase completion reports
+├── docs/images/         # Console screenshots used by this README
 ├── migrations/          # Alembic migrations
-├── ui/                  # Operations Console (built assets served at /console)
+├── ui/                  # Operations Console (React + Vite, served at /console)
 └── infra/               # Deployment assets
 ```
 
@@ -390,8 +646,8 @@ casefile/
 Phases 0–12 are implemented and covered by the gates above: agents and tool
 layer, workflow engine and batch orchestration, persistence, checkpoints and
 replay, budgets, approval gate with counter-offers, fraud and translation,
-observability, evaluation, REST API and Operations Console. Per-phase evidence
-lives in `docs/phase-*-completion.md`.
+observability, evaluation, active learning with PII sanitisation, REST API and
+Operations Console. Per-phase evidence lives in `docs/phase-*-completion.md`.
 
 **Not claimed**: production throughput, latency and cost benchmarks. The
 evaluation suite measures correctness under a deterministic provider, not load,
