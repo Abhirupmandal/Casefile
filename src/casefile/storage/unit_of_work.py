@@ -36,6 +36,7 @@ from casefile.storage.repositories import (
     SqlDocumentRepository,
     SqlEvidenceRepository,
     SqlExplanationRepository,
+    SqlFeedbackRepository,
     SqlFraudAssessmentRepository,
     SqlFraudRepository,
     SqlPolicyRepository,
@@ -61,6 +62,7 @@ class UnitOfWork:
         "fraud_assessments",
         "counter_offers",
         "explanations",
+        "feedback",
         "runs",
         "executions",
         "agent_executions",
@@ -170,6 +172,7 @@ class UnitOfWork:
         self.fraud_assessments = SqlFraudAssessmentRepository(session)
         self.counter_offers = SqlCounterOfferRepository(session)
         self.explanations = SqlExplanationRepository(session)
+        self.feedback = SqlFeedbackRepository(session)
         self.runs = SqlWorkflowRunRepository(session)
         self.executions = SqlAgentExecutionRepository(session)
         self.agent_executions = self.executions
@@ -195,6 +198,7 @@ class UnitOfWork:
     fraud_assessments: SqlFraudAssessmentRepository
     counter_offers: SqlCounterOfferRepository
     explanations: SqlExplanationRepository
+    feedback: SqlFeedbackRepository
     runs: SqlWorkflowRunRepository
     executions: SqlAgentExecutionRepository
     agent_executions: SqlAgentExecutionRepository

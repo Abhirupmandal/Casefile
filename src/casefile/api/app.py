@@ -31,6 +31,7 @@ from casefile.api.routes import (
     claims_router,
     counter_offers_router,
     evaluations_router,
+    feedback_router,
     health_router,
     metrics_router,
     replay_router,
@@ -66,6 +67,10 @@ OPENAPI_TAGS = [
     },
     {"name": "Audit", "description": "Immutable system audit trail."},
     {"name": "Metrics", "description": "Real-time operational dashboard metrics."},
+    {
+        "name": "Feedback",
+        "description": "Active learning adjuster feedback and agreement drift metrics.",
+    },
 ]
 
 
@@ -164,6 +169,7 @@ def create_app(
     app.include_router(counter_offers_router)
     app.include_router(workflows_router)
     app.include_router(approvals_router)
+    app.include_router(feedback_router)
     app.include_router(checkpoints_router)
     app.include_router(replay_router)
     app.include_router(agents_router)

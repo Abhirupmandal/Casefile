@@ -18,6 +18,7 @@ from sqlalchemy.exc import IntegrityError, NoResultFound
 from sqlalchemy.orm import Session
 
 from casefile.models.contracts import (
+    ApprovalFeedback,
     BudgetState,
     CounterfactualScenario,
     CounterOffer,
@@ -38,6 +39,7 @@ from casefile.models.domain import (
 )
 from casefile.models.persistence import (
     AgentExecutionRow,
+    ApprovalFeedbackRecord,
     AuditEventRecord,
     BatchRecord,
     BudgetCounterRow,
@@ -155,6 +157,18 @@ class ExplanationRepository(Protocol):
     def list_counterfactuals_for_workflow(
         self, workflow_run_id: UUID
     ) -> list[CounterfactualScenario]: ...
+
+
+class FeedbackRepository(Protocol):
+    """Durable human reviewer feedback repository (Phase 12 §6, Phase 12.7)."""
+
+    def save_feedback(self, feedback: ApprovalFeedback) -> None: ...
+    def get_feedback(self, feedback_id: UUID) -> ApprovalFeedback | None: ...
+    def list_for_approval(self, approval_id: UUID) -> list[ApprovalFeedback]: ...
+    def list_for_claim(self, claim_id: UUID) -> list[ApprovalFeedback]: ...
+    def list_all(
+        self, limit: int = 100, offset: int = 0, category: str | None = None
+    ) -> list[ApprovalFeedback]: ...
 
 
 class BatchRepository(Protocol):
@@ -581,6 +595,56 @@ class SqlExplanationRepository:
             .all()
         )
         return [mappings.record_to_counterfactual(row) for row in rows]
+
+
+class SqlFeedbackRepository:
+    """SQLAlchemy FeedbackRepository (Phase 12.7)."""
+
+    def __init__(self, session: Session) -> None:
+        self._session = session
+
+    def save_feedback(self, feedback: ApprovalFeedback) -> None:
+        try:
+            self._session.merge(mappings.feedback_to_record(feedback))
+            self._session.flush()
+        except IntegrityError as exc:
+            raise _integrity("ApprovalFeedback", exc) from exc
+
+    def get_feedback(self, feedback_id: UUID) -> ApprovalFeedback | None:
+        row = self._session.get(ApprovalFeedbackRecord, str(feedback_id))
+        return mappings.record_to_feedback(row) if row else None
+
+    def list_for_approval(self, approval_id: UUID) -> list[ApprovalFeedback]:
+        rows = (
+            self._session.query(ApprovalFeedbackRecord)
+            .filter_by(approval_id=str(approval_id))
+            .order_by(ApprovalFeedbackRecord.created_at.asc())
+            .all()
+        )
+        return [mappings.record_to_feedback(r) for r in rows]
+
+    def list_for_claim(self, claim_id: UUID) -> list[ApprovalFeedback]:
+        rows = (
+            self._session.query(ApprovalFeedbackRecord)
+            .filter_by(claim_id=str(claim_id))
+            .order_by(ApprovalFeedbackRecord.created_at.asc())
+            .all()
+        )
+        return [mappings.record_to_feedback(r) for r in rows]
+
+    def list_all(
+        self, limit: int = 100, offset: int = 0, category: str | None = None
+    ) -> list[ApprovalFeedback]:
+        query = self._session.query(ApprovalFeedbackRecord)
+        if category:
+            query = query.filter_by(category=category)
+        rows = (
+            query.order_by(ApprovalFeedbackRecord.created_at.desc())
+            .offset(offset)
+            .limit(limit)
+            .all()
+        )
+        return [mappings.record_to_feedback(r) for r in rows]
 
 
 class SqlBatchRepository:

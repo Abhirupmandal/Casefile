@@ -26,6 +26,9 @@ from casefile.api.schemas.models import (
     ApprovalDecisionResponse,
     ApprovalItemResponse,
     ApprovalListResponse,
+    FeedbackListResponse,
+    FeedbackResponse,
+    FeedbackSubmissionRequest,
 )
 
 router = APIRouter(prefix="/api/v1/approvals", tags=["Approvals"])
@@ -116,3 +119,34 @@ def decide_approval(
         )
 
     return response
+
+
+@router.post(
+    "/{approval_id}/feedback",
+    response_model=FeedbackResponse,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(rate_limit(max_requests=60, window_seconds=60.0))],
+)
+def submit_approval_feedback(
+    approval_id: UUID,
+    feedback_req: FeedbackSubmissionRequest,
+    principal: Annotated[Principal, Depends(require_roles(*APPROVER_ROLES))],
+    service: Annotated[ApiService, Depends(get_api_service)],
+) -> FeedbackResponse:
+    """Submit structured, PII-sanitized adjuster feedback for active learning."""
+    return service.submit_feedback(
+        approval_id=approval_id,
+        principal=principal,
+        request=feedback_req,
+    )
+
+
+@router.get("/{approval_id}/feedback", response_model=FeedbackListResponse)
+def list_approval_feedback(
+    approval_id: UUID,
+    principal: Annotated[Principal, Depends(require_roles(*APPROVER_ROLES))],
+    service: Annotated[ApiService, Depends(get_api_service)],
+) -> FeedbackListResponse:
+    """List adjuster feedback records associated with an approval request."""
+    service.get_approval(approval_id)
+    return service.list_approval_feedback(approval_id)

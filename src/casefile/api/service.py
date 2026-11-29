@@ -30,8 +30,10 @@ from casefile.agents.providers import LLMRequest, LLMResponse
 from casefile.agents.reviewer import ReviewerAgent
 from casefile.api.auth import Principal, Role
 from casefile.api.schemas.models import (
+    ActiveLearningExemplarResponse,
     AgentExecutionListResponse,
     AgentExecutionResponse,
+    AgreementMetricsResponse,
     ApprovalDecisionResponse,
     ApprovalItemResponse,
     ApprovalListResponse,
@@ -59,6 +61,10 @@ from casefile.api.schemas.models import (
     EvaluationCaseSummary,
     EvaluationSummaryResponse,
     FactorContributionResponse,
+    FeedbackExportResponse,
+    FeedbackListResponse,
+    FeedbackResponse,
+    FeedbackSubmissionRequest,
     OperationalMetricsResponse,
     ReplayResponse,
     StateTransitionItem,
@@ -74,6 +80,7 @@ from casefile.approval.counter_offer_service import (
     CounterOfferErrorCode,
     CounterOfferService,
 )
+from casefile.approval.feedback import FeedbackService
 from casefile.approval.model import (
     ApprovalActor,
     ApprovalDecision,
@@ -472,11 +479,13 @@ class ApiService:
         self._session_factory = get_session_factory(self._engine)
         self._clock = SystemClock()
         self._approval_service = ApprovalService(self._session_factory, clock=self._clock)
+        self._feedback_service = FeedbackService(self._session_factory, clock=self._clock)
         self._counter_offer_service = CounterOfferService(
             self._session_factory,
             approval_service=self._approval_service,
             clock=self._clock,
         )
+        self._feedback_service = FeedbackService(self._session_factory, clock=self._clock)
         self._batch_coordinator = BatchCoordinator(
             self._session_factory,
             api_service=self,
@@ -513,6 +522,10 @@ class ApiService:
     @property
     def counter_offer_service(self) -> CounterOfferService:
         return self._counter_offer_service
+
+    @property
+    def feedback_service(self) -> FeedbackService:
+        return self._feedback_service
 
     @property
     def checkpoint_repo(self) -> CheckpointRepository:
@@ -2002,4 +2015,153 @@ class ApiService:
             created_at=result.created_at.isoformat(),
             updated_at=result.updated_at.isoformat(),
             completed_at=result.completed_at.isoformat() if result.completed_at else None,
+        )
+
+    # ==================================================================
+    # Active Learning & Feedback Operations (Phase 12 §6, Phase 12.7)
+    # ==================================================================
+
+    def submit_feedback(
+        self,
+        approval_id: UUID,
+        principal: Principal,
+        request: FeedbackSubmissionRequest,
+    ) -> FeedbackResponse:
+        """Submit structured human adjuster feedback for active learning."""
+        try:
+            fb = self._feedback_service.submit_feedback(
+                approval_id=approval_id,
+                actor_id=principal.principal_id,
+                category=request.category,
+                adjuster_notes=request.adjuster_notes,
+                overridden_recommendation=request.overridden_recommendation,
+                sample_context=request.sample_context,
+            )
+        except ValueError as exc:
+            msg = str(exc)
+            status_code = (
+                status.HTTP_404_NOT_FOUND
+                if "not found" in msg.lower()
+                else status.HTTP_400_BAD_REQUEST
+            )
+            raise HTTPException(status_code=status_code, detail=msg) from exc
+
+        return FeedbackResponse(
+            feedback_id=str(fb.feedback_id),
+            approval_id=str(fb.approval_id),
+            claim_id=str(fb.claim_id),
+            workflow_run_id=str(fb.workflow_run_id) if fb.workflow_run_id else None,
+            actor_id=fb.actor_id,
+            category=fb.category,
+            adjuster_notes=fb.adjuster_notes,
+            overridden_recommendation=fb.overridden_recommendation,
+            sanitized_sample=fb.sanitized_sample,
+            created_at=fb.created_at.isoformat(),
+        )
+
+    def list_approval_feedback(
+        self,
+        approval_id: UUID,
+    ) -> FeedbackListResponse:
+        """List feedback records for an approval request."""
+        feedbacks = self._feedback_service.list_for_approval(approval_id)
+        items = [
+            FeedbackResponse(
+                feedback_id=str(fb.feedback_id),
+                approval_id=str(fb.approval_id),
+                claim_id=str(fb.claim_id),
+                workflow_run_id=str(fb.workflow_run_id) if fb.workflow_run_id else None,
+                actor_id=fb.actor_id,
+                category=fb.category,
+                adjuster_notes=fb.adjuster_notes,
+                overridden_recommendation=fb.overridden_recommendation,
+                sanitized_sample=fb.sanitized_sample,
+                created_at=fb.created_at.isoformat(),
+            )
+            for fb in feedbacks
+        ]
+        return FeedbackListResponse(items=items, total=len(items))
+
+    def list_all_feedback(
+        self,
+        limit: int = 100,
+        offset: int = 0,
+        category: str | None = None,
+    ) -> FeedbackListResponse:
+        """List all feedback records across all claims."""
+        feedbacks = self._feedback_service.list_all(limit=limit, offset=offset, category=category)
+        items = [
+            FeedbackResponse(
+                feedback_id=str(fb.feedback_id),
+                approval_id=str(fb.approval_id),
+                claim_id=str(fb.claim_id),
+                workflow_run_id=str(fb.workflow_run_id) if fb.workflow_run_id else None,
+                actor_id=fb.actor_id,
+                category=fb.category,
+                adjuster_notes=fb.adjuster_notes,
+                overridden_recommendation=fb.overridden_recommendation,
+                sanitized_sample=fb.sanitized_sample,
+                created_at=fb.created_at.isoformat(),
+            )
+            for fb in feedbacks
+        ]
+        return FeedbackListResponse(items=items, total=len(items))
+
+    def export_feedback_dataset(
+        self,
+        limit: int = 100,
+        offset: int = 0,
+        category: str | None = None,
+    ) -> FeedbackExportResponse:
+        """Export sanitized active learning exemplars for prompt refinement."""
+        feedbacks = self._feedback_service.list_all(limit=limit, offset=offset, category=category)
+        from casefile.evaluation.active_learning import ActiveLearningExporter
+
+        exporter = ActiveLearningExporter(sanitizer=self._feedback_service.sanitizer)
+        exemplars = exporter.export_exemplars(feedbacks)
+
+        items = [
+            ActiveLearningExemplarResponse(
+                exemplar_id=ex.exemplar_id,
+                claim_id=ex.claim_id,
+                approval_id=ex.approval_id,
+                workflow_run_id=ex.workflow_run_id,
+                category=ex.category,
+                adjuster_notes=ex.adjuster_notes,
+                overridden_recommendation=ex.overridden_recommendation,
+                sanitized_context=ex.sanitized_context,
+                created_at=ex.created_at,
+            )
+            for ex in exemplars
+        ]
+        return FeedbackExportResponse(
+            exemplars=items,
+            total_count=len(items),
+            exported_at=self._clock.now().isoformat(),
+        )
+
+    def get_agreement_metrics(self) -> AgreementMetricsResponse:
+        """Compute adjudication agreement rate and drift metrics across approvals."""
+        with self._uow() as uow:
+            approvals_rows = uow.session.query(HumanApprovalRecord).all()
+            from casefile.storage.mappings import record_to_approval
+
+            approvals = [record_to_approval(r) for r in approvals_rows]
+            feedbacks = uow.feedback.list_all(limit=1000)
+
+        from casefile.evaluation.active_learning import DriftAnalyzer
+
+        analyzer = DriftAnalyzer()
+        metrics = analyzer.calculate_metrics(approvals, feedbacks)
+
+        return AgreementMetricsResponse(
+            total_evaluations=metrics.total_evaluations,
+            agreed_count=metrics.agreed_count,
+            overridden_count=metrics.overridden_count,
+            agreement_rate=metrics.agreement_rate,
+            override_rate=metrics.override_rate,
+            total_feedbacks=metrics.total_feedbacks,
+            category_distribution=metrics.category_distribution,
+            drift_detected=metrics.drift_detected,
+            drift_threshold=metrics.drift_threshold,
         )

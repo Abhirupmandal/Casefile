@@ -30,6 +30,7 @@ from casefile.checkpoint.model import (
     TransitionPathEntry,
 )
 from casefile.models.contracts import (
+    ApprovalFeedback,
     BudgetState,
     CounterfactualScenario,
     CounterOffer,
@@ -69,6 +70,7 @@ from casefile.models.domain import (
 )
 from casefile.models.persistence import (
     AgentExecutionRow,
+    ApprovalFeedbackRecord,
     AuditEventRecord,
     BudgetSnapshotRecord,
     CheckpointRow,
@@ -1035,3 +1037,52 @@ def record_to_counterfactual(row: CounterfactualScenarioRecord) -> Counterfactua
         hypothetical_outcome=row.hypothetical_outcome,
         explanation=row.explanation,
     )
+
+
+def feedback_to_record(feedback: ApprovalFeedback) -> ApprovalFeedbackRecord:
+    import json
+
+    sanitized_json = (
+        json.dumps(feedback.sanitized_sample, sort_keys=True)
+        if feedback.sanitized_sample is not None
+        else None
+    )
+    return ApprovalFeedbackRecord(
+        feedback_id=str(feedback.feedback_id),
+        approval_id=str(feedback.approval_id),
+        claim_id=str(feedback.claim_id),
+        workflow_run_id=str(feedback.workflow_run_id) if feedback.workflow_run_id else None,
+        actor_id=feedback.actor_id,
+        category=feedback.category,
+        adjuster_notes=feedback.adjuster_notes,
+        overridden_recommendation=feedback.overridden_recommendation,
+        sanitized_sample_json=sanitized_json,
+        created_at=feedback.created_at,
+    )
+
+
+def record_to_feedback(row: ApprovalFeedbackRecord) -> ApprovalFeedback:
+    import json
+
+    sanitized = None
+    if row.sanitized_sample_json:
+        try:
+            sanitized = json.loads(row.sanitized_sample_json)
+        except Exception as exc:
+            raise _mapping_error("ApprovalFeedback.sanitized_sample", exc) from exc
+
+    try:
+        return ApprovalFeedback(
+            feedback_id=UUID(row.feedback_id),
+            approval_id=UUID(row.approval_id),
+            claim_id=UUID(row.claim_id),
+            workflow_run_id=UUID(row.workflow_run_id) if row.workflow_run_id else None,
+            actor_id=row.actor_id,
+            category=row.category,
+            adjuster_notes=row.adjuster_notes,
+            overridden_recommendation=row.overridden_recommendation,
+            sanitized_sample=sanitized,
+            created_at=_as_aware(row.created_at),
+        )
+    except (ValueError, ValidationError) as exc:
+        raise _mapping_error("ApprovalFeedback", exc) from exc

@@ -10,11 +10,17 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 
 from casefile.api.auth import Principal, Role, require_roles
 from casefile.api.dependencies import ApiService, get_api_service
-from casefile.api.schemas.models import EvaluationCaseSummary, EvaluationSummaryResponse
+from casefile.api.schemas.models import (
+    AgreementMetricsResponse,
+    EvaluationCaseSummary,
+    EvaluationSummaryResponse,
+    FeedbackExportResponse,
+    FeedbackListResponse,
+)
 
 router = APIRouter(prefix="/api/v1/evaluations", tags=["Evaluations"])
 
@@ -54,3 +60,49 @@ def get_evaluation_case_detail(
 ) -> EvaluationCaseSummary:
     """Retrieve details for a specific evaluation case."""
     return service.get_evaluation_case(case_id)
+
+
+@router.get("/active-learning/feedback", response_model=FeedbackListResponse)
+def list_active_learning_feedback(
+    principal: Annotated[
+        Principal,
+        Depends(
+            require_roles(
+                Role.CLAIM_REVIEWER,
+                Role.SENIOR_REVIEWER,
+                Role.CLAIM_SUPERVISOR,
+                Role.ADMIN,
+            )
+        ),
+    ],
+    service: Annotated[ApiService, Depends(get_api_service)],
+    limit: Annotated[int, Query(ge=1, le=500)] = 100,
+    offset: Annotated[int, Query(ge=0)] = 0,
+    category: str | None = None,
+) -> FeedbackListResponse:
+    """List PII-sanitized adjuster feedback records."""
+    return service.list_all_feedback(limit=limit, offset=offset, category=category)
+
+
+@router.get("/active-learning/export", response_model=FeedbackExportResponse)
+def export_active_learning_dataset(
+    principal: Annotated[
+        Principal,
+        Depends(require_roles(Role.CLAIM_SUPERVISOR, Role.ADMIN)),
+    ],
+    service: Annotated[ApiService, Depends(get_api_service)],
+    limit: Annotated[int, Query(ge=1, le=1000)] = 100,
+    offset: Annotated[int, Query(ge=0)] = 0,
+    category: str | None = None,
+) -> FeedbackExportResponse:
+    """Export PII-verified active learning exemplars for prompt refinement."""
+    return service.export_feedback_dataset(limit=limit, offset=offset, category=category)
+
+
+@router.get("/active-learning/metrics", response_model=AgreementMetricsResponse)
+def get_active_learning_metrics(
+    principal: Annotated[Principal, Depends(require_roles(*VIEWER_AND_ABOVE))],
+    service: Annotated[ApiService, Depends(get_api_service)],
+) -> AgreementMetricsResponse:
+    """Retrieve human-agent agreement rate and drift detection metrics."""
+    return service.get_agreement_metrics()

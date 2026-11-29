@@ -678,3 +678,90 @@ class BatchRetryRequest(BaseModel):
         default=None,
         description="Optional specific failed claim IDs to retry. If omitted, retries all failed claims.",
     )
+
+
+# ======================================================================
+# Active Learning & Adjuster Feedback Schemas (Phase 12 §6, Phase 12.7)
+# ======================================================================
+class FeedbackSubmissionRequest(BaseModel):
+    """Adjuster feedback submission payload."""
+
+    category: str = Field(
+        ...,
+        min_length=1,
+        max_length=64,
+        description="Category: EVIDENCE_DISCREPANCY, POLICY_MISINTERPRETATION, DAMAGE_OVERESTIMATE, DAMAGE_UNDERESTIMATE, FALSE_FRAUD_FLAG, MISSED_FRAUD_FLAG, INCORRECT_EXTRACTION, COUNTER_OFFER_DISPUTE, OTHER",
+    )
+    adjuster_notes: str = Field(
+        ...,
+        min_length=1,
+        max_length=5000,
+        description="Adjuster reasoning, discrepancy explanation, and correction details",
+    )
+    overridden_recommendation: str | None = Field(
+        default=None,
+        max_length=64,
+        description="Original agent recommendation if overridden (e.g. APPROVE, REJECT, APPROVE_PARTIAL)",
+    )
+    sample_context: dict[str, Any] | None = Field(
+        default=None,
+        description="Optional context exemplar dictionary (will be scrubbed of PII)",
+    )
+
+
+class FeedbackResponse(BaseModel):
+    """Structured feedback record response."""
+
+    feedback_id: str
+    approval_id: str
+    claim_id: str
+    workflow_run_id: str | None = None
+    actor_id: str
+    category: str
+    adjuster_notes: str
+    overridden_recommendation: str | None = None
+    sanitized_sample: dict[str, Any] | None = None
+    created_at: str
+
+
+class FeedbackListResponse(BaseModel):
+    """List of feedback records."""
+
+    items: list[FeedbackResponse]
+    total: int
+
+
+class ActiveLearningExemplarResponse(BaseModel):
+    """Sanitized active learning exemplar."""
+
+    exemplar_id: str
+    claim_id: str
+    approval_id: str
+    workflow_run_id: str | None = None
+    category: str
+    adjuster_notes: str
+    overridden_recommendation: str | None = None
+    sanitized_context: dict[str, Any] | None = None
+    created_at: str
+
+
+class FeedbackExportResponse(BaseModel):
+    """Active learning dataset export response."""
+
+    exemplars: list[ActiveLearningExemplarResponse]
+    total_count: int
+    exported_at: str
+
+
+class AgreementMetricsResponse(BaseModel):
+    """Adjudication agreement rate and drift metrics."""
+
+    total_evaluations: int
+    agreed_count: int
+    overridden_count: int
+    agreement_rate: float
+    override_rate: float
+    total_feedbacks: int
+    category_distribution: dict[str, int]
+    drift_detected: bool
+    drift_threshold: float

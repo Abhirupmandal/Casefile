@@ -10,6 +10,7 @@ from casefile.api.routes.checkpoints import router as checkpoints_router
 from casefile.api.routes.claims import router as claims_router
 from casefile.api.routes.counter_offers import router as counter_offers_router
 from casefile.api.routes.evaluations import router as evaluations_router
+from casefile.api.routes.feedback import router as feedback_router
 from casefile.api.routes.health import router as health_router
 from casefile.api.routes.metrics import router as metrics_router
 from casefile.api.routes.replay import router as replay_router
@@ -25,6 +26,7 @@ __all__ = [
     "claims_router",
     "counter_offers_router",
     "evaluations_router",
+    "feedback_router",
     "health_router",
     "metrics_router",
     "replay_router",
