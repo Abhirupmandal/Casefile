@@ -571,13 +571,15 @@ def build_security_state(
     if mode == "memory":
         return (
             SecurityEventLog(capacity=capacity, sink_path=sink_path),
-            AuthFailureThrottle(
-                threshold=throttle_threshold,
-                window_seconds=throttle_window_seconds,
-                cap_seconds=throttle_cap_seconds,
-            )
-            if enable_throttle
-            else None,
+            (
+                AuthFailureThrottle(
+                    threshold=throttle_threshold,
+                    window_seconds=throttle_window_seconds,
+                    cap_seconds=throttle_cap_seconds,
+                )
+                if enable_throttle
+                else None
+            ),
         )
 
     client = _connect_redis(redis_host, redis_port, redis_db, redis_socket_timeout)
@@ -600,33 +602,39 @@ def build_security_state(
             )
             return (
                 local_log,
+                (
+                    AuthFailureThrottle(
+                        threshold=throttle_threshold,
+                        window_seconds=throttle_window_seconds,
+                        cap_seconds=throttle_cap_seconds,
+                    )
+                    if enable_throttle
+                    else None
+                ),
+            )
+        return (
+            SecurityEventLog(capacity=capacity, sink_path=sink_path),
+            (
                 AuthFailureThrottle(
                     threshold=throttle_threshold,
                     window_seconds=throttle_window_seconds,
                     cap_seconds=throttle_cap_seconds,
                 )
                 if enable_throttle
-                else None,
-            )
-        return (
-            SecurityEventLog(capacity=capacity, sink_path=sink_path),
-            AuthFailureThrottle(
+                else None
+            ),
+        )
+
+    return (
+        RedisSecurityEventLog(client, capacity=capacity, sink_path=sink_path),
+        (
+            RedisAuthFailureThrottle(
+                client,
                 threshold=throttle_threshold,
                 window_seconds=throttle_window_seconds,
                 cap_seconds=throttle_cap_seconds,
             )
             if enable_throttle
-            else None,
-        )
-
-    return (
-        RedisSecurityEventLog(client, capacity=capacity, sink_path=sink_path),
-        RedisAuthFailureThrottle(
-            client,
-            threshold=throttle_threshold,
-            window_seconds=throttle_window_seconds,
-            cap_seconds=throttle_cap_seconds,
-        )
-        if enable_throttle
-        else None,
+            else None
+        ),
     )
