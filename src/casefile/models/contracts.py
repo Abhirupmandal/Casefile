@@ -274,6 +274,55 @@ class ReviewRequest(BaseModel):
     investigation_result: InvestigationResult
     rework_count: int = Field(default=0, ge=0)
     fraud_assessment: dict[str, Any] | None = None
+    # Typed advisory findings from the specialist panel. Optional so existing
+    # callers and replayed transcripts keep working unchanged.
+    fraud_advisory: dict[str, Any] | None = None
+    compliance_advisory: dict[str, Any] | None = None
+
+
+class FraudAnalysisRequest(BaseModel):
+    """Supervisor -> FraudAnalyst agent contract."""
+
+    workflow_id: UUID
+    claim_id: UUID
+    extraction_result: ExtractionResult
+    investigation_result: InvestigationResult
+    fraud_assessment: dict[str, Any] | None = None
+    rework_count: int = Field(default=0, ge=0)
+
+
+class FraudAnalysisResult(BaseModel):
+    """FraudAnalyst -> Supervisor contract. Advisory only, never a decision."""
+
+    workflow_id: UUID
+    risk_level: Literal["LOW", "MEDIUM", "HIGH", "CRITICAL"]
+    risk_score: float = Field(ge=0.0, le=1.0)
+    indicators: list[str] = Field(default_factory=list)
+    evidence_sources: list[str] = Field(default_factory=list)
+    requires_human_scrutiny: bool = False
+    rationale: str
+    schema_version: str = "1.0.0"
+
+
+class ComplianceReviewRequest(BaseModel):
+    """Supervisor -> ComplianceOfficer agent contract."""
+
+    workflow_id: UUID
+    claim_id: UUID
+    extraction_result: ExtractionResult
+    investigation_result: InvestigationResult
+
+
+class ComplianceReviewResult(BaseModel):
+    """ComplianceOfficer -> Supervisor contract. Advisory only."""
+
+    workflow_id: UUID
+    verdict: Literal["CLEAR", "CONDITIONS", "BLOCK"]
+    exclusions_applied: list[str] = Field(default_factory=list)
+    required_disclosures: list[str] = Field(default_factory=list)
+    unmet_conditions: list[str] = Field(default_factory=list)
+    rationale: str
+    schema_version: str = "1.0.0"
 
 
 class CounterOfferStatus(str, Enum):

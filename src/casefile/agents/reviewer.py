@@ -11,6 +11,7 @@ separate from provider reasoning.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
 
 from casefile.agents.base import AgentFailedError, BaseAgent, lookup_tool
@@ -53,7 +54,7 @@ class ReviewerAgent(BaseAgent[ReviewRequest, ReviewResult]):
     ) -> None:
         super().__init__(
             provider,
-            prompt or get_prompt("reviewer"),
+            prompt or get_prompt("reviewer", "2.0"),
             model=model,
             temperature=temperature,
             sink=sink,
@@ -76,12 +77,20 @@ class ReviewerAgent(BaseAgent[ReviewRequest, ReviewResult]):
         self, payload: ReviewRequest, ctx: AgentContext
     ) -> tuple[RenderedPrompt, dict[str, object]]:
         """Upstream typed findings travel the trusted channel."""
+        advisories: list[str] = []
+        if payload.fraud_advisory:
+            advisories.append(f"fraud: {json.dumps(payload.fraud_advisory, sort_keys=True)}")
+        if payload.compliance_advisory:
+            advisories.append(
+                f"compliance: {json.dumps(payload.compliance_advisory, sort_keys=True)}"
+            )
         rendered = render(
             self._prompt,
             variables={
                 "extraction": payload.extraction_result.model_dump_json(indent=1),
                 "investigation": payload.investigation_result.model_dump_json(indent=1),
                 "rework_count": str(payload.rework_count),
+                "advisories": "\n".join(advisories) or "none provided",
             },
         )
         return rendered, {}
@@ -132,6 +141,32 @@ class ReviewerAgent(BaseAgent[ReviewRequest, ReviewResult]):
                     category=AgentErrorCategory.POLICY_VIOLATION,
                     code="APPROVE_WITH_GAPS",
                     message="APPROVE contradicts incomplete extraction",
+                    retryable=False,
+                )
+            )
+        # Specialist advisories can tighten a recommendation, never loosen it.
+        compliance_verdict = str(
+            (payload.compliance_advisory or {}).get("verdict", "")
+        ).upper()
+        if (
+            result.decision in ("APPROVE", "APPROVE_PARTIAL")
+            and compliance_verdict == "BLOCK"
+        ):
+            raise AgentFailedError(
+                AgentError(
+                    category=AgentErrorCategory.POLICY_VIOLATION,
+                    code="APPROVE_BLOCKED_BY_COMPLIANCE",
+                    message="APPROVE contradicts a compliance BLOCK advisory",
+                    retryable=False,
+                )
+            )
+        fraud_risk = str((payload.fraud_advisory or {}).get("risk_level", "")).upper()
+        if result.decision in ("APPROVE", "APPROVE_PARTIAL") and fraud_risk == "CRITICAL":
+            raise AgentFailedError(
+                AgentError(
+                    category=AgentErrorCategory.POLICY_VIOLATION,
+                    code="APPROVE_WITH_CRITICAL_FRAUD",
+                    message="APPROVE contradicts a CRITICAL fraud advisory",
                     retryable=False,
                 )
             )

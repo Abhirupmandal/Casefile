@@ -25,6 +25,7 @@ from casefile.agents.base import AgentFailedError
 from casefile.agents.context import AgentContext
 from casefile.agents.extractor import ExtractorAgent
 from casefile.agents.investigator import InvestigatorAgent
+from casefile.agents.panel import AdvisoryOutcome, AdvisoryPanel
 from casefile.agents.reviewer import ReviewerAgent
 from casefile.approval.model import (
     ApprovalAuthorizer,
@@ -147,10 +148,12 @@ class WorkflowRunner:
         obs: Observability | None = None,
         parallel_tools: bool = False,
         auto_approval_policy: AutoApprovalPolicy | None = None,
+        advisory_panel: AdvisoryPanel | None = None,
     ) -> None:
         self._extractor = extractor
         self._investigator = investigator
         self._reviewer = reviewer
+        self._advisory_panel = advisory_panel
         self._engine = engine or WorkflowEngine()
         self._router = router or SupervisorRouter()
         self._clock = clock or SystemClock()
@@ -1379,6 +1382,80 @@ class WorkflowRunner:
             )
             return self._apply_and_persist(snapshot, event, run_ctx, wf_ctx)
 
+    def _reserve_advisory_steps(self) -> bool:
+        """Reserve budget for both advisors; False when the run cannot afford them."""
+        if self._budget_engine is None:
+            return True
+        for _ in range(2):
+            res = self._budget_engine.pre_step(ReserveKind.AGENT_STEP)
+            if not res.granted:
+                return False
+        return True
+
+    def _run_advisory_panel(
+        self,
+        wf_ctx: WorkflowContext,
+        snapshot: WorkflowSnapshot,
+        fraud_assessment: dict[str, object] | None,
+    ) -> AdvisoryOutcome | None:
+        """Run the fraud/compliance advisors before the reviewer.
+
+        Advisor failure is recorded and ignored: losing advice must never
+        strand a claim the reviewer could still assess. Their typed findings
+        ride on the ReviewRequest, where hard conflicts (compliance BLOCK,
+        CRITICAL fraud) forbid an APPROVE.
+        """
+        if (
+            self._advisory_panel is None
+            or wf_ctx.extraction_result is None
+            or wf_ctx.investigation_result is None
+        ):
+            return None
+        if not self._reserve_advisory_steps():
+            self._emit(
+                WorkflowHookEvent.NODE_COMPLETED,
+                wf_ctx,
+                "Advisory panel skipped: agent-step budget exhausted",
+            )
+            return None
+        try:
+            outcome = self._advisory_panel.review(
+                workflow_id=wf_ctx.workflow_run_id,
+                claim_id=wf_ctx.claim_id,
+                correlation_id=wf_ctx.correlation_id,
+                extraction_result=wf_ctx.extraction_result,
+                investigation_result=wf_ctx.investigation_result,
+                fraud_assessment=fraud_assessment,
+                rework_count=snapshot.rework_count,
+                max_attempts=self._max_agent_retries,
+            )
+        except Exception as exc:  # advisory layer must never break the review
+            self._emit(WorkflowHookEvent.NODE_FAILED, wf_ctx, f"Advisory panel failed: {exc}")
+            return None
+
+        for record in outcome.records:
+            wf_ctx.record_execution(record)
+            self._persist_agent_execution(record, "advisory", wf_ctx)
+            if (
+                self._budget_engine is not None
+                and (record.input_tokens > 0 or record.output_tokens > 0)
+            ):
+                with suppress(Exception):
+                    self._budget_engine.record_model_call(
+                        ModelUsage(
+                            provider=record.provider_name or "deterministic",
+                            model=record.model_name or "test",
+                            input_tokens=record.input_tokens,
+                            output_tokens=record.output_tokens,
+                        )
+                    )
+        self._emit(
+            WorkflowHookEvent.NODE_COMPLETED,
+            wf_ctx,
+            f"Advisory panel: {outcome.summary()}",
+        )
+        return outcome
+
     def _step_reviewer(
         self,
         wf_ctx: WorkflowContext,
@@ -1418,12 +1495,20 @@ class WorkflowRunner:
             elif isinstance(wf_ctx.fraud_assessment, dict):
                 f_assessment_dict = wf_ctx.fraud_assessment
 
+        advisory: AdvisoryOutcome | None = self._run_advisory_panel(
+            wf_ctx, snapshot, f_assessment_dict
+        )
+
         req = ReviewRequest(
             workflow_id=wf_ctx.workflow_run_id,
             extraction_result=wf_ctx.extraction_result,
             investigation_result=wf_ctx.investigation_result,
             rework_count=snapshot.rework_count,
             fraud_assessment=f_assessment_dict,
+            fraud_advisory=advisory.fraud_payload() if advisory is not None else None,
+            compliance_advisory=(
+                advisory.compliance_payload() if advisory is not None else None
+            ),
         )
         envelope = ContractEnvelope.wrap(
             "review_request",

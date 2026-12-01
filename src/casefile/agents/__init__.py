@@ -14,10 +14,16 @@ from casefile.agents.base import (
     build_tool_context,
     lookup_tool,
 )
+from casefile.agents.compliance_officer import (
+    ALLOWED_COMPLIANCE_TOOLS,
+    ComplianceOfficerAgent,
+)
 from casefile.agents.context import AgentContext
 from casefile.agents.deterministic import DeterministicProvider, scripted_provider
 from casefile.agents.extractor import ExtractorAgent
+from casefile.agents.fraud_analyst import ALLOWED_FRAUD_ANALYST_TOOLS, FraudAnalystAgent
 from casefile.agents.investigator import ALLOWED_INVESTIGATOR_TOOLS, InvestigatorAgent
+from casefile.agents.panel import AdvisoryOutcome, AdvisoryPanel
 from casefile.agents.prompts import (
     EXTRACTOR_PROMPT,
     INVESTIGATOR_PROMPT,
@@ -54,6 +60,12 @@ __all__ = [
     "ExtractorAgent",
     "ALLOWED_INVESTIGATOR_TOOLS",
     "InvestigatorAgent",
+    "ALLOWED_FRAUD_ANALYST_TOOLS",
+    "FraudAnalystAgent",
+    "ALLOWED_COMPLIANCE_TOOLS",
+    "ComplianceOfficerAgent",
+    "AdvisoryOutcome",
+    "AdvisoryPanel",
     "EXTRACTOR_PROMPT",
     "INVESTIGATOR_PROMPT",
     "PROMPT_REGISTRY",
