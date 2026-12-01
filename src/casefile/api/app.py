@@ -235,6 +235,21 @@ def create_app(
     set_security_event_log(security_events)
     set_auth_failure_throttle(auth_throttle)
 
+    # Rate limiter: share request quotas across workers via Redis when the
+    # shared-state backend is not explicitly memory-only, falling back to the
+    # in-process limiter if Redis is unreachable.
+    from casefile.api.rate_limit import RedisRateLimiter, set_rate_limiter
+
+    if app_config.security.shared_state_backend != "memory":
+        set_rate_limiter(
+            RedisRateLimiter(
+                host=app_config.redis.host,
+                port=app_config.redis.port,
+                db=app_config.redis.db,
+                socket_timeout=min(float(app_config.redis.socket_timeout), 2.0),
+            )
+        )
+
     # Observability & Tracing Middleware (inner)
     app.add_middleware(ObservabilityMiddleware)
 

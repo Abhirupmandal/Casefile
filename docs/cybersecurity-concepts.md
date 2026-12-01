@@ -225,7 +225,7 @@ the active backend. See [`advanced-security.md`](advanced-security.md) §12.
 
 | Risk | Current state | Next step |
 |---|---|---|
-| Rate limiting is per-process unless the Redis limiter is configured | `InMemoryRateLimiter` default, `RedisRateLimiter` available | Make the Redis limiter the production default |
+| Rate limiting shares across workers via Redis in production; falls back to in-process if Redis is unreachable | `RedisRateLimiter` selected when `shared_state_backend != memory`, `InMemoryRateLimiter` otherwise | Alert on Redis unavailability and require Redis for published deployments |
 | Lockouts and audit stream degrade to per-process when Redis is down | `shared_state_backend: auto` records `security.state_degraded` | Alert on that event and require Redis in production |
 | No application-level encryption at rest | Relies on database/disk encryption | Document the deployment requirement, or add field-level encryption for PII |
 | Dependency advisories | Tracked in the inventory, not auto-patched | Scheduled `pip-audit` job with an SLA per severity |
