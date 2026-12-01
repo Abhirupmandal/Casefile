@@ -421,7 +421,7 @@ class RedisAuthFailureThrottle(AuthFailureThrottle):
             self._client.delete(self._fail_key(key), self._lock_key(key), self._count_key(key))
         except Exception:
             logger.debug("redis lockout reset failed", exc_info=True)
-        super().register_success(key)
+            super().register_success(key)
 
     def reset(self) -> None:
         try:
@@ -430,7 +430,7 @@ class RedisAuthFailureThrottle(AuthFailureThrottle):
                 self._client.delete(*keys)
         except Exception:
             logger.debug("redis security state reset failed", exc_info=True)
-        super().reset()
+            super().reset()
 
 
 class RedisSecurityEventLog(SecurityEventLog):
@@ -507,7 +507,7 @@ class RedisSecurityEventLog(SecurityEventLog):
             self._client.delete(self._stream_key, self._counts_key)
         except Exception:
             logger.debug("shared security state reset failed", exc_info=True)
-        super().reset()
+            super().reset()
 
 
 def _connect_redis(
@@ -568,18 +568,17 @@ def build_security_state(
             f"expected one of {', '.join(_SHARED_STATE_BACKENDS)}"
         )
 
-    local_log = SecurityEventLog(capacity=capacity, sink_path=sink_path)
-    local_throttle: AuthFailureThrottle | None = (
-        AuthFailureThrottle(
-            threshold=throttle_threshold,
-            window_seconds=throttle_window_seconds,
-            cap_seconds=throttle_cap_seconds,
-        )
-        if enable_throttle
-        else None
-    )
     if mode == "memory":
-        return local_log, local_throttle
+        return (
+            SecurityEventLog(capacity=capacity, sink_path=sink_path),
+            AuthFailureThrottle(
+                threshold=throttle_threshold,
+                window_seconds=throttle_window_seconds,
+                cap_seconds=throttle_cap_seconds,
+            )
+            if enable_throttle
+            else None,
+        )
 
     client = _connect_redis(redis_host, redis_port, redis_db, redis_socket_timeout)
     if client is None:
@@ -588,7 +587,7 @@ def build_security_state(
                 "shared security state unavailable; using per-process state "
                 "(lockouts and audit events will not be shared across workers)"
             )
-        if announce_fallback:
+            local_log = SecurityEventLog(capacity=capacity, sink_path=sink_path)
             local_log.emit(
                 "security.state_degraded",
                 outcome="fallback",
@@ -599,10 +598,29 @@ def build_security_state(
                     "redis_port": redis_port,
                 },
             )
-        return local_log, local_throttle
+            return (
+                local_log,
+                AuthFailureThrottle(
+                    threshold=throttle_threshold,
+                    window_seconds=throttle_window_seconds,
+                    cap_seconds=throttle_cap_seconds,
+                )
+                if enable_throttle
+                else None,
+            )
+        return (
+            SecurityEventLog(capacity=capacity, sink_path=sink_path),
+            AuthFailureThrottle(
+                threshold=throttle_threshold,
+                window_seconds=throttle_window_seconds,
+                cap_seconds=throttle_cap_seconds,
+            )
+            if enable_throttle
+            else None,
+        )
 
-    shared_log = RedisSecurityEventLog(client, capacity=capacity, sink_path=sink_path)
-    shared_throttle: RedisAuthFailureThrottle | None = (
+    return (
+        RedisSecurityEventLog(client, capacity=capacity, sink_path=sink_path),
         RedisAuthFailureThrottle(
             client,
             threshold=throttle_threshold,
@@ -610,6 +628,5 @@ def build_security_state(
             cap_seconds=throttle_cap_seconds,
         )
         if enable_throttle
-        else None
+        else None,
     )
-    return shared_log, shared_throttle
