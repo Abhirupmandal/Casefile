@@ -1,8 +1,10 @@
 """Approval lifecycle contracts for CASEFILE.
 
-Exercises the real request -> decision -> terminal-command types in
-``casefile.approval.model``: required fields, deadline and role validation,
-verdict coercion, partial-approval amount rules, and immutability. Service-level
+Covers the request -> decision -> terminal-command contracts in
+``casefile.approval.model`` that ``test_approval_model.py`` leaves untested:
+request defaults and deadline ordering, decision-amount rules, the legacy
+``decision`` alias, and command defaults. Vocabulary, actor emptiness, and
+decision-key validation live in ``test_approval_model.py``; service-level
 lifecycle (races, expiry, idempotency) lives in ``test_approval_service.py``.
 """
 
@@ -92,7 +94,7 @@ class TestApprovalRequest:
 
 
 class TestApprovalActor:
-    """Actor identity: who is allowed to operate the gate."""
+    """Actor identity fields the strict ``HumanActor`` does not exercise."""
 
     def test_display_name_defaults_to_actor_id(self) -> None:
         actor = ApprovalActor(actor_id="ops-7")
@@ -108,19 +110,9 @@ class TestApprovalActor:
     def test_human_alias_role_is_accepted(self) -> None:
         assert ApprovalActor(actor_id="ops-7", role="HUMAN").role == "HUMAN"
 
-    def test_actor_id_cannot_be_blank(self) -> None:
-        with pytest.raises(ValueError, match="actor identity fields cannot be empty"):
-            ApprovalActor(actor_id="   ")
-
-    def test_human_actor_admits_only_the_human_role(self) -> None:
-        assert _human().role == "HUMAN"
-
-        with pytest.raises(ValidationError):
-            HumanActor(actor_id="agent-1", display_name="Agent", role="CLAIM_REVIEWER")  # type: ignore[arg-type]
-
 
 class TestApprovalDecision:
-    """The typed approve/reject command."""
+    """Amount and alias rules on the typed approve/reject command."""
 
     def test_decision_keyword_is_coerced_to_verdict(self) -> None:
         # ``decision`` is a legacy alias accepted by the before-validator.
@@ -136,12 +128,10 @@ class TestApprovalDecision:
         assert decision.decision == ApprovalVerdict.APPROVE
         assert decision.decided_by == decision.actor
 
-    def test_decision_key_defaults_to_a_non_empty_token(self) -> None:
+    def test_decision_key_defaults_to_a_generated_token(self) -> None:
         decision = ApprovalDecision(approval_id=uuid4(), actor=_human())
 
         assert decision.decision_key
-        with pytest.raises(ValidationError, match="decision_key cannot be empty"):
-            ApprovalDecision(approval_id=uuid4(), actor=_human(), decision_key="  ")
 
     def test_reject_cannot_carry_an_approved_amount(self) -> None:
         with pytest.raises(ValidationError, match="approved_amount cannot be specified for REJECT"):
@@ -205,14 +195,12 @@ class TestApprovalDecision:
 class TestTerminalCommands:
     """Expiry and cancellation commands share the same actor contract."""
 
-    def test_expire_requires_identity(self) -> None:
-        command = ExpireApproval(approval_id=uuid4(), actor=_human(), reason="deadline passed")
-
-        assert command.reason == "deadline passed"
+    def test_commands_require_an_actor(self) -> None:
+        with pytest.raises(ValidationError):
+            ExpireApproval(approval_id=uuid4())  # type: ignore[call-arg]
 
         with pytest.raises(ValidationError):
-            # ``actor`` is required: omitting it is the point of the test.
-            ExpireApproval(approval_id=uuid4())  # type: ignore[call-arg]
+            CancelApproval(approval_id=uuid4())  # type: ignore[call-arg]
 
     def test_cancel_defaults_to_empty_reason(self) -> None:
         assert CancelApproval(approval_id=uuid4(), actor=_human()).reason == ""
