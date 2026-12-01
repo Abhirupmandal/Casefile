@@ -148,12 +148,19 @@ class TestReviewerAgent:
 @pytest.mark.unit
 class TestPromptArchitecture:
     def test_templates_versioned_and_registered(self) -> None:
-        for prompt_id in ("extractor", "investigator", "reviewer", "supervisor"):
+        for prompt_id in (
+            "extractor",
+            "investigator",
+            "reviewer",
+            "supervisor",
+            "fraud_analyst",
+            "compliance_officer",
+        ):
             template = get_prompt(prompt_id)
             assert template.version == "1.0"
             assert template.system.strip() != ""
             assert template.output_contract != ""
-        assert len(PROMPT_REGISTRY) == 4
+        assert len(PROMPT_REGISTRY) == 7
 
     def test_unknown_prompt_rejected(self) -> None:
         with pytest.raises(ValueError, match="Unknown prompt"):

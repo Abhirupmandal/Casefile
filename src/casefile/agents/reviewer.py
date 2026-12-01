@@ -145,13 +145,8 @@ class ReviewerAgent(BaseAgent[ReviewRequest, ReviewResult]):
                 )
             )
         # Specialist advisories can tighten a recommendation, never loosen it.
-        compliance_verdict = str(
-            (payload.compliance_advisory or {}).get("verdict", "")
-        ).upper()
-        if (
-            result.decision in ("APPROVE", "APPROVE_PARTIAL")
-            and compliance_verdict == "BLOCK"
-        ):
+        compliance_verdict = str((payload.compliance_advisory or {}).get("verdict", "")).upper()
+        if result.decision in ("APPROVE", "APPROVE_PARTIAL") and compliance_verdict == "BLOCK":
             raise AgentFailedError(
                 AgentError(
                     category=AgentErrorCategory.POLICY_VIOLATION,

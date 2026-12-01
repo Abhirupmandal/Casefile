@@ -27,9 +27,7 @@ from casefile.tools.contracts import ToolOutcome
 from casefile.tools.registry import ToolRegistry
 from casefile.workflow.hooks import EventSink
 
-ALLOWED_COMPLIANCE_TOOLS: frozenset[str] = frozenset(
-    {"policy_lookup", "document_retrieval"}
-)
+ALLOWED_COMPLIANCE_TOOLS: frozenset[str] = frozenset({"policy_lookup", "document_retrieval"})
 
 
 class ComplianceOfficerAgent(BaseAgent[ComplianceReviewRequest, ComplianceReviewResult]):
@@ -116,9 +114,7 @@ class ComplianceOfficerAgent(BaseAgent[ComplianceReviewRequest, ComplianceReview
                     retryable=False,
                 )
             )
-        if result.verdict == "BLOCK" and not (
-            result.exclusions_applied or result.unmet_conditions
-        ):
+        if result.verdict == "BLOCK" and not (result.exclusions_applied or result.unmet_conditions):
             raise AgentFailedError(
                 AgentError(
                     category=AgentErrorCategory.POLICY_VIOLATION,

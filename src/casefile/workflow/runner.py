@@ -1436,9 +1436,8 @@ class WorkflowRunner:
         for record in outcome.records:
             wf_ctx.record_execution(record)
             self._persist_agent_execution(record, "advisory", wf_ctx)
-            if (
-                self._budget_engine is not None
-                and (record.input_tokens > 0 or record.output_tokens > 0)
+            if self._budget_engine is not None and (
+                record.input_tokens > 0 or record.output_tokens > 0
             ):
                 with suppress(Exception):
                     self._budget_engine.record_model_call(
@@ -1506,9 +1505,7 @@ class WorkflowRunner:
             rework_count=snapshot.rework_count,
             fraud_assessment=f_assessment_dict,
             fraud_advisory=advisory.fraud_payload() if advisory is not None else None,
-            compliance_advisory=(
-                advisory.compliance_payload() if advisory is not None else None
-            ),
+            compliance_advisory=(advisory.compliance_payload() if advisory is not None else None),
         )
         envelope = ContractEnvelope.wrap(
             "review_request",

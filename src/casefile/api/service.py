@@ -23,9 +23,12 @@ from pydantic import ValidationError
 from sqlalchemy import Engine, text
 from sqlalchemy.orm import Session, sessionmaker
 
+from casefile.agents.compliance_officer import ComplianceOfficerAgent
 from casefile.agents.deterministic import DeterministicProvider
 from casefile.agents.extractor import ExtractorAgent
+from casefile.agents.fraud_analyst import FraudAnalystAgent
 from casefile.agents.investigator import InvestigatorAgent
+from casefile.agents.panel import AdvisoryPanel
 from casefile.agents.providers import LLMRequest, LLMResponse
 from casefile.agents.reviewer import ReviewerAgent
 from casefile.api.auth import Principal, Role
@@ -144,7 +147,15 @@ logger = logging.getLogger(__name__)
 # inventing per-token rates for a provider that was never billed.
 # Providers constructed by _make_deterministic_agents: they replay scripted
 # payloads, so their token counts are synthetic rather than metered.
-_SYNTHETIC_PROVIDERS = frozenset({"extractor-prov", "investigator-prov", "reviewer-prov"})
+_SYNTHETIC_PROVIDERS = frozenset(
+    {
+        "extractor-prov",
+        "investigator-prov",
+        "reviewer-prov",
+        "fraud-analyst-prov",
+        "compliance-prov",
+    }
+)
 
 _AGENT_PRICING = PricingTable(
     entries={
@@ -154,6 +165,10 @@ _AGENT_PRICING = PricingTable(
         "investigator-prov/gpt-4o": zero_pricing("investigator-prov", "gpt-4o"),
         "reviewer-prov/claude-3-5-sonnet-20241022": zero_pricing(
             "reviewer-prov", "claude-3-5-sonnet-20241022"
+        ),
+        "fraud-analyst-prov/gpt-4o": zero_pricing("fraud-analyst-prov", "gpt-4o"),
+        "compliance-prov/claude-3-5-sonnet-20241022": zero_pricing(
+            "compliance-prov", "claude-3-5-sonnet-20241022"
         ),
     }
 )
@@ -300,6 +315,25 @@ class SmartDefaultProvider(DeterministicProvider):
                         str(payload["findings_summary"])
                         + f" [Catastrophe context: {d_name} ({d_id})]"
                     )
+        elif "fraudanalysis" in schema.lower():
+            payload = {
+                "workflow_id": w_id_str,
+                "risk_level": "LOW",
+                "risk_score": 0.1,
+                "indicators": [],
+                "evidence_sources": ["fraud_signal_lookup"],
+                "requires_human_scrutiny": False,
+                "rationale": "No elevated fraud indicators detected by deterministic advisory.",
+            }
+        elif "compliance" in schema.lower():
+            payload = {
+                "workflow_id": w_id_str,
+                "verdict": "CLEAR",
+                "exclusions_applied": [],
+                "required_disclosures": [],
+                "unmet_conditions": [],
+                "rationale": "Policy coverage confirmed by deterministic advisory.",
+            }
         elif "review" in schema.lower():
             has_fraud = getattr(fa, "requires_human_scrutiny", False) if fa is not None else False
             risk_level = (
@@ -457,6 +491,34 @@ def _make_deterministic_agents(
         ExtractorAgent(provider=p_ext, translation_client=translation_client),
         InvestigatorAgent(provider=p_inv),
         ReviewerAgent(provider=p_rev),
+    )
+
+
+def _make_advisory_agents(
+    fraud_assessment: Any | None = None,
+    disaster_context: Any | None = None,
+    claim_input: Any | None = None,
+    runner_holder: list[object] | None = None,
+) -> tuple[FraudAnalystAgent, ComplianceOfficerAgent]:
+    """Build the deterministic fraud and compliance advisors for a run."""
+    holder = runner_holder if runner_holder is not None else []
+    p_fraud = SmartDefaultProvider(
+        provider_name="fraud-analyst-prov",
+        fraud_assessment=fraud_assessment,
+        disaster_context=disaster_context,
+        claim_input=claim_input,
+        runner_holder=holder,
+    )
+    p_compliance = SmartDefaultProvider(
+        provider_name="compliance-prov",
+        fraud_assessment=fraud_assessment,
+        disaster_context=disaster_context,
+        claim_input=claim_input,
+        runner_holder=holder,
+    )
+    return (
+        FraudAnalystAgent(provider=p_fraud),
+        ComplianceOfficerAgent(provider=p_compliance),
     )
 
 
@@ -654,6 +716,13 @@ class ApiService:
             claim_input=claim_input,
             runner_holder=runner_holder,
         )
+        fraud_analyst, compliance_officer = _make_advisory_agents(
+            fraud_assessment=fraud_res,
+            disaster_context=disaster_context,
+            claim_input=claim_input,
+            runner_holder=runner_holder,
+        )
+        advisory_panel = AdvisoryPanel(fraud_analyst, compliance_officer)
 
         budget_engine = BudgetEngine(
             w_run_id,
@@ -674,6 +743,7 @@ class ApiService:
             approval_service=self._approval_service,
             tool_registry=self._tool_registry,
             budget_engine=budget_engine,
+            advisory_panel=advisory_panel,
         )
         runner_holder.append(runner)
         runner.bind_run_context(
