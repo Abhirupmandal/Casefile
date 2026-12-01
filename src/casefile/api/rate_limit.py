@@ -182,6 +182,22 @@ def rate_limit(
 
         allowed, remaining, retry_after = limiter.acquire(rate_key, max_requests, window_seconds)
         if not allowed:
+            from casefile.api.security import emit_security_event, fingerprint_client
+
+            emit_security_event(
+                "ratelimit.exceeded",
+                outcome="denied",
+                severity="ERROR",
+                principal_id=principal_id,
+                client=fingerprint_client(request.client.host if request.client else None),
+                request_id=getattr(request.state, "request_id", None),
+                detail={
+                    "path": request.url.path,
+                    "method": request.method,
+                    "limit": max_requests,
+                    "window_seconds": window_seconds,
+                },
+            )
             raise HTTPException(
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,
                 detail=f"Rate limit exceeded. Maximum {max_requests} requests per {window_seconds}s. Try again in {retry_after} seconds.",

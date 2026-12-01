@@ -142,5 +142,17 @@ security:
   # Production tokens are supplied via CASEFILE_AUTH_TOKENS (JSON):
   # {"token": {"principal_id": "ops-1", "role": "OPERATOR", "display_name": "Ops One"}}
   enable_security_headers: true
-  content_security_policy: "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' fonts.googleapis.com; font-src 'self' fonts.gstatic.com; img-src 'self' data:; connect-src 'self';"
-  strict_transport_security: false
+  content_security_policy: "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' fonts.googleapis.com; font-src 'self' fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self';"
+  strict_transport_security: true
+  # Advanced hardening: reject unknown Host headers, cross-site mutations, and
+  # repeated credential guessing; keep API payloads out of shared caches.
+  enforce_allowed_hosts: true
+  enforce_same_origin: true
+  enable_auth_throttle: true
+  auth_failure_threshold: 8
+  auth_failure_window_seconds: 60
+  auth_failure_lockout_cap_seconds: 300
+  no_store_api_responses: true
+  security_event_buffer_size: 4096
+  # Set to a JSON-lines path to mirror the audit stream into a SIEM collector.
+  security_event_log_path: null

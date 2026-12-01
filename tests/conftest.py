@@ -8,6 +8,7 @@ loudly (localhost/127.0.0.1/::1 remain allowed for SQLite/Redis/Jaeger).
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from typing import Any
 from unittest import mock
@@ -53,6 +54,16 @@ def _netguard(monkeypatch: pytest.MonkeyPatch) -> Any:
         side_effect=AssertionError("netguard: blocked create_connection"),
     ):
         yield
+
+
+@pytest.fixture(autouse=True)
+def _reset_security_state() -> Iterator[None]:
+    """Keep auth-failure lockouts and the audit stream isolated per test."""
+    from casefile.api.security import reset_security_state
+
+    reset_security_state()
+    yield
+    reset_security_state()
 
 
 @pytest.fixture

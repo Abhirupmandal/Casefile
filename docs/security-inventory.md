@@ -100,13 +100,13 @@ This security inventory documents actual findings discovered during the comprehe
   - **Remediation**: Construct hardened multi-stage `Dockerfile` (non-root user `casefile`, unprivileged port, healthcheck) and `docker-compose.prod.yml`. Accurately document host daemon status per guidelines.
 
 ### 1.14 Dependency Tree & pip-audit
-- **Current State**: `poetry.lock` tracks 121 virtual environment dependencies.
-- **Finding SEC-15**: **pip-audit detected known CVEs in transitive dependencies**.
-  - `aiohttp` 3.12.14: Multiple CVEs in HTTP parser/redirect handling.
-  - `black` 24.10.0 (dev tool): CVE-2026-32274 cache collision.
+- **Current State**: `poetry.lock` is committed and pins 122 packages: 86 runtime (81 in the `main` group plus 5 shared with `dev`) and 41 dev.
+- **Finding SEC-15**: **pip-audit detected known CVEs in transitive dependencies**. The versions below are the pins the audit ran against; the lock has been refreshed since, so re-audit before treating the list as current.
+  - `aiohttp` 3.12.14 at audit time (3.14.5 locked now): Multiple CVEs in HTTP parser/redirect handling.
+  - `black` 24.10.0 at audit time (26.10.1 locked now, dev tool): CVE-2026-32274 cache collision.
   - `pyjwt` 2.14.0: CVE-2026-101918 recursive payload parsing.
   - `pytest` 8.4.2 (dev tool): CVE-2025-71176 `/tmp` predictable pattern on UNIX.
-  - `langgraph` / `langgraph-checkpoint`: CVEs related to unvalidated checkpoint deserialization when using untrusted remote msgpack/JSON.
+  - `langgraph` / `langgraph-checkpoint` (0.2.76 / 2.1.2 locked): CVEs related to unvalidated checkpoint deserialization when using untrusted remote msgpack/JSON.
   - **Risk**: `HIGH` (Transitive dependencies)
   - **Remediation**: Document findings and mitigations. Do not arbitrarily break locked dependencies without testing. In CASEFILE, checkpoints are serialized/deserialized only via internal trusted SQLite tables without external deserialization sinks.
 
@@ -115,6 +115,20 @@ This security inventory documents actual findings discovered during the comprehe
 - **Finding SEC-16**: No secrets exist in source code, committed files, or documentation.
   - **Risk**: `LOW`
   - **Remediation**: Maintain automated secret scanning test in `tests/security/test_secrets.py`.
+
+### 1.16 Advanced Hardening Controls (Phase 13)
+- **Current State**: The API boundary now carries a second, independent layer of controls beyond the Phase 8 fixes in this document. Full description and operations guidance in [`docs/advanced-security.md`](advanced-security.md).
+- **Controls implemented**:
+  - **Digest-only credentials**: production bearer tokens may be stored as `sha256:<hex>` and are verified with `hmac.compare_digest`; lookups scan every configured entry so no early exit exposes a timing oracle (`src/casefile/api/security.py`).
+  - **Progressive auth lockout**: failed authentications are counted per salted client fingerprint; past `auth_failure_threshold` the client receives `429` with `Retry-After`, doubling up to a cap, cleared on success (`AuthFailureThrottle`).
+  - **Security event stream**: bounded, redacted, SIEM-ready records for authentication failures, lockouts, cross-origin denials, oversized requests and rate-limit trips; client addresses are hashed, denied keys dropped by the Phase 5 sanitizer (`SecurityEventLog`).
+  - **Cross-origin mutation guard**: `Origin`/`Sec-Fetch-Site` are enforced on unsafe methods, so a hostile page cannot drive a state change even if a future session mechanism appears (`OriginGuardMiddleware`).
+  - **Correlation identifier validation**: `X-Request-ID` / `X-Correlation-ID` must match `^[A-Za-z0-9._:-]{1,64}$` or are regenerated, closing a log- and header-injection path.
+  - **Host allowlist**: `TrustedHostMiddleware` wired from `security.allowed_hosts`, required (without wildcards) by production validation.
+  - **Response hardening**: strict CSP with `object-src`/`base-uri`/`frame-ancestors`/`form-action`, COOP, CORP, `X-Permitted-Cross-Domain-Policies`, `Cache-Control: no-store, private` on `/api/`, and `Server`/`X-Powered-By` stripped.
+  - **Fail-closed production checks**: `validate_production` requires HSTS, host enforcement and no wildcard hosts, and rejects development header identity.
+- **Residual risks**: the throttle and event buffer are process-local, so a multi-replica deployment needs shared counters (Redis) and a forwarded audit sink; both are documented operating steps rather than code defaults.
+- **Verification**: `tests/security/test_advanced_hardening.py` (25 tests) plus the existing security suite.
 
 ---
 

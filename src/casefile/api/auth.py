@@ -16,8 +16,15 @@ from collections.abc import Callable
 from enum import Enum
 from typing import Annotated, Protocol
 
-from fastapi import Depends, Header, HTTPException, status
+from fastapi import Depends, Header, HTTPException, Request, status
 from pydantic import BaseModel, Field
+
+from casefile.api.security import (
+    emit_security_event,
+    fingerprint_client,
+    get_auth_failure_throttle,
+    lookup_token,
+)
 
 
 class Role(str, Enum):
@@ -223,11 +230,15 @@ class ProductionAuthProvider:
             return None
 
         # Disallow development tokens
-        if token.startswith("dev-") or token in DEV_TOKENS:
+        if token.startswith("dev-") or lookup_token(DEV_TOKENS, token) is not None:
             return None
 
-        if token in self.token_principals:
-            pid, role, name = self.token_principals[token]
+        # Constant-time lookup over every configured token (plaintext or
+        # sha256: digest): no early exit, so timing reveals nothing about the
+        # configured secrets.
+        match = lookup_token(self.token_principals, token)
+        if match is not None:
+            _, (pid, role, name) = match
             perms = {p.value for p in ROLE_PERMISSIONS[role]}
             return Principal(
                 principal_id=pid,
@@ -267,8 +278,9 @@ class DevAuthProvider:
             parts = authorization.strip().split()
             if len(parts) == 2 and parts[0].lower() == "bearer":
                 token = parts[1]
-                if token in DEV_TOKENS:
-                    pid, role, name = DEV_TOKENS[token]
+                match = lookup_token(DEV_TOKENS, token)
+                if match is not None:
+                    _, (pid, role, name) = match
                     perms = {p.value for p in ROLE_PERMISSIONS[role]}
                     return Principal(
                         principal_id=pid,
@@ -282,8 +294,9 @@ class DevAuthProvider:
 
         # 2. API Key header
         if x_api_key:
-            if x_api_key in DEV_TOKENS:
-                pid, role, name = DEV_TOKENS[x_api_key]
+            key_match = lookup_token(DEV_TOKENS, x_api_key)
+            if key_match is not None:
+                _, (pid, role, name) = key_match
                 perms = {p.value for p in ROLE_PERMISSIONS[role]}
                 return Principal(
                     principal_id=pid,
@@ -329,12 +342,42 @@ def set_auth_provider(provider: AuthProvider) -> None:
 
 
 def get_current_principal(
+    request: Request,
     authorization: Annotated[str | None, Header()] = None,
     x_principal_id: Annotated[str | None, Header()] = None,
     x_principal_role: Annotated[str | None, Header()] = None,
     x_api_key: Annotated[str | None, Header()] = None,
 ) -> Principal:
-    """FastAPI dependency: resolves and authenticates the requesting principal."""
+    """FastAPI dependency: resolves and authenticates the requesting principal.
+
+    Failed attempts are recorded per client and, past the configured threshold,
+    the client is locked out with HTTP 429 instead of being allowed to keep
+    guessing. Every failure and lockout is written to the security event stream.
+    """
+    client = fingerprint_client(request.client.host if request.client else None)
+    request_id = getattr(request.state, "request_id", None)
+    throttle = get_auth_failure_throttle()
+
+    if throttle is not None:
+        locked_for = throttle.locked_for(client)
+        if locked_for:
+            emit_security_event(
+                "auth.lockout",
+                outcome="throttled",
+                severity="ERROR",
+                client=client,
+                request_id=request_id,
+                detail={"path": request.url.path, "retry_after": locked_for},
+            )
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Too many failed authentication attempts. Try again later.",
+                headers={
+                    "Retry-After": str(int(locked_for) + 1),
+                    "WWW-Authenticate": "Bearer",
+                },
+            )
+
     provider = get_auth_provider()
     principal = provider.authenticate(
         authorization=authorization,
@@ -343,12 +386,54 @@ def get_current_principal(
         x_api_key=x_api_key,
     )
     if principal is None:
+        lockout = throttle.register_failure(client) if throttle is not None else 0.0
+        emit_security_event(
+            "auth.failure",
+            outcome="denied",
+            client=client,
+            request_id=request_id,
+            detail={
+                "path": request.url.path,
+                "method": request.method,
+                "scheme": _credential_scheme(authorization, x_api_key),
+            },
+        )
+        if lockout:
+            emit_security_event(
+                "auth.lockout",
+                outcome="throttled",
+                severity="ERROR",
+                client=client,
+                request_id=request_id,
+                detail={"path": request.url.path, "retry_after": lockout},
+            )
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Too many failed authentication attempts. Try again later.",
+                headers={
+                    "Retry-After": str(int(lockout) + 1),
+                    "WWW-Authenticate": "Bearer",
+                },
+            )
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Missing or invalid authentication credentials",
             headers={"WWW-Authenticate": "Bearer"},
         )
+
+    if throttle is not None:
+        throttle.register_success(client)
     return principal
+
+
+def _credential_scheme(authorization: str | None, x_api_key: str | None) -> str:
+    """Classify the presented credential without ever recording its value."""
+    if authorization:
+        scheme = authorization.strip().split(" ", 1)[0].lower()
+        return scheme or "unknown"
+    if x_api_key:
+        return "api_key"
+    return "none"
 
 
 def require_roles(*allowed_roles: Role) -> Callable[[Principal], Principal]:

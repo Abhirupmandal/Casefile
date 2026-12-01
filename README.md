@@ -65,8 +65,9 @@ focus ring.
 The header holds the six screens — Overview, Workflows, Approvals, Replay
 Simulator, Evaluations, System Health — on one row, with the pending-approval
 count pinned to the Approvals tab, the live `/health` indicator, and the role
-selector that demonstrates server-side RBAC. Below roughly 1200px the header
-collapses to two rows.
+selector that demonstrates server-side RBAC. There is no width breakpoint: the
+header is one wrapping flex row, so a narrower viewport moves the tool cluster
+and then the tab strip onto further rows, and the tabs wrap inside the strip.
 
 Screens below are captured from a real local run (deterministic provider, four
 claims sitting in `HUMAN_APPROVAL`).
@@ -382,7 +383,7 @@ sequenceDiagram
 | **Surface** | 14 routers / 45 route handlers under `/api/v1`, plus `/health`, `/ready`, `/console` |
 | **Budgets** | 7 dimensions: input/output/total tokens, cost, steps, wall clock, rework |
 | **Evaluation** | 30-case dataset + G01–G15 golden scenarios, checkpoint replay |
-| **Tests** | 1,230 across unit, integration, security and evaluation suites; 90% line coverage |
+| **Tests** | 1,255 across unit, integration, security and evaluation suites; 90% line coverage |
 
 ---
 
@@ -603,9 +604,9 @@ Measured on the current `main` (Python 3.11, deterministic provider):
 |---|---|---|
 | Unit (`-m unit`) | 971 | 633 passed, 338 deselected |
 | Integration | 141 | 139 passed, 2 skipped |
-| Security | 94 | 94 passed |
+| Security | 119 | 119 passed |
 | Evaluation | 24 | run inside the evaluation suite |
-| **All suites** | **1,230** | **1,228 passed, 2 skipped** |
+| **All suites** | **1,255** | **1,253 passed, 2 skipped** |
 | Line coverage | 14,119 statements | **90%** (1,470 missed) |
 
 Local notes:
@@ -636,8 +637,22 @@ Local notes:
   before any exemplar leaves the system.
 - **Audit trail**: an immutable event log backs every decision and approval.
 - **Secrets**: loaded from the environment, never logged or echoed in errors.
+- **Tokens at rest**: production bearer tokens may be stored as `sha256:` digests
+  and are compared in constant time, with a full-scan lookup that removes the
+  timing oracle.
+- **Credential guessing**: repeated authentication failures lock the client out
+  progressively (`429` + `Retry-After`) instead of allowing unlimited attempts.
+- **Cross-site mutations**: state-changing requests from a foreign browser
+  origin are refused, and correlation headers are validated before they reach
+  logs or responses.
+- **Response hardening**: strict CSP, HSTS, COOP/CORP, `no-store` on `/api/`
+  payloads, stripped `Server` banner, and an opt-in Host allowlist.
+- **Incident visibility**: a bounded, redacted security event stream records
+  authentication failures, lockouts, cross-origin denials and rate limits for
+  SIEM forwarding.
 
-Details in [`docs/security.md`](docs/security.md) and
+Details in [`docs/security.md`](docs/security.md),
+[`docs/advanced-security.md`](docs/advanced-security.md) and
 [`SECURITY.md`](SECURITY.md); reporting process in [`SECURITY.md`](SECURITY.md).
 
 ---

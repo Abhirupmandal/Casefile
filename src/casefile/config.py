@@ -308,10 +308,29 @@ class ApiSecurityConfig(BaseModel):
             "style-src 'self' 'unsafe-inline' fonts.googleapis.com; "
             "font-src 'self' fonts.gstatic.com; "
             "img-src 'self' data:; "
-            "connect-src 'self';"
+            "connect-src 'self'; "
+            "object-src 'none'; "
+            "base-uri 'none'; "
+            "frame-ancestors 'none'; "
+            "form-action 'self';"
         )
     )
     strict_transport_security: bool = Field(default=False)
+    # --- Advanced hardening (Phase 13) -------------------------------------
+    # Host-header allowlist enforcement (rejects Host poisoning at the edge).
+    enforce_allowed_hosts: bool = Field(default=False)
+    # Refuse state-changing requests a browser marks as cross-site.
+    enforce_same_origin: bool = Field(default=True)
+    # Progressive per-client lockout after repeated authentication failures.
+    enable_auth_throttle: bool = Field(default=True)
+    auth_failure_threshold: int = Field(default=8, ge=3, le=100)
+    auth_failure_window_seconds: float = Field(default=60.0, ge=5.0, le=3600.0)
+    auth_failure_lockout_cap_seconds: float = Field(default=300.0, ge=5.0, le=86400.0)
+    # Authenticated API responses must not be stored by shared caches.
+    no_store_api_responses: bool = Field(default=True)
+    # Bounded in-memory security audit stream (optionally mirrored to a file).
+    security_event_buffer_size: int = Field(default=512, ge=16, le=65536)
+    security_event_log_path: str | None = Field(default=None)
 
 
 class AppConfig(BaseModel):
@@ -343,6 +362,22 @@ class AppConfig(BaseModel):
             if not self.security.cors_allowed_origins:
                 raise ValueError(
                     "Insecure configuration: cors_allowed_origins must not be empty in production"
+                )
+            if "*" in self.security.allowed_hosts:
+                raise ValueError(
+                    "Insecure configuration: wildcard allowed_hosts is not permitted in production"
+                )
+            if not self.security.enforce_allowed_hosts:
+                raise ValueError(
+                    "Insecure configuration: enforce_allowed_hosts must be enabled in production"
+                )
+            if not self.security.strict_transport_security:
+                raise ValueError(
+                    "Insecure configuration: strict_transport_security must be enabled in production"
+                )
+            if self.security.allow_dev_header_auth:
+                raise ValueError(
+                    "Insecure configuration: allow_dev_header_auth must be disabled in production"
                 )
 
 

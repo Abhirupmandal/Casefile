@@ -211,18 +211,33 @@ def create_app(
             DevAuthProvider(allow_header_identity=app_config.security.allow_dev_header_auth)
         )
 
+    # Security state: bounded audit stream + progressive auth-failure lockout.
+    from casefile.api.security import (
+        AuthFailureThrottle,
+        SecurityEventLog,
+        set_auth_failure_throttle,
+        set_security_event_log,
+    )
+
+    set_security_event_log(
+        SecurityEventLog(
+            capacity=app_config.security.security_event_buffer_size,
+            sink_path=app_config.security.security_event_log_path,
+        )
+    )
+    if app_config.security.enable_auth_throttle:
+        set_auth_failure_throttle(
+            AuthFailureThrottle(
+                threshold=app_config.security.auth_failure_threshold,
+                window_seconds=app_config.security.auth_failure_window_seconds,
+                cap_seconds=app_config.security.auth_failure_lockout_cap_seconds,
+            )
+        )
+    else:
+        set_auth_failure_throttle(None)
+
     # Observability & Tracing Middleware (inner)
     app.add_middleware(ObservabilityMiddleware)
-
-    # Security Headers Middleware
-    if app_config.security.enable_security_headers:
-        from casefile.api.middleware import SecurityHeadersMiddleware
-
-        app.add_middleware(
-            SecurityHeadersMiddleware,
-            content_security_policy=app_config.security.content_security_policy,
-            strict_transport_security=app_config.security.strict_transport_security,
-        )
 
     # Request Size Limit Middleware (protects from oversized payloads)
     from casefile.api.middleware import RequestSizeLimitMiddleware
@@ -240,6 +255,35 @@ def create_app(
         allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS", "HEAD"],
         allow_headers=["*"],
     )
+
+    # Host-header allowlist (opt-in; required in production by config validation)
+    if app_config.security.enforce_allowed_hosts:
+        from starlette.middleware.trustedhost import TrustedHostMiddleware
+
+        app.add_middleware(
+            TrustedHostMiddleware,
+            allowed_hosts=app_config.security.allowed_hosts,
+        )
+
+    # Cross-site mutation guard (CSRF-style defense for state-changing routes)
+    from casefile.api.middleware import OriginGuardMiddleware
+
+    app.add_middleware(
+        OriginGuardMiddleware,
+        allowed_origins=tuple(app_config.security.cors_allowed_origins),
+        enforce=app_config.security.enforce_same_origin,
+    )
+
+    # Security Headers Middleware (outermost, so every response carries them)
+    if app_config.security.enable_security_headers:
+        from casefile.api.middleware import SecurityHeadersMiddleware
+
+        app.add_middleware(
+            SecurityHeadersMiddleware,
+            content_security_policy=app_config.security.content_security_policy,
+            strict_transport_security=app_config.security.strict_transport_security,
+            no_store_paths=("/api/",) if app_config.security.no_store_api_responses else (),
+        )
 
     # Structured Error Handling
     register_error_handlers(app)

@@ -75,12 +75,24 @@ Replay allows operators to test new logic or investigate historical claims safel
 3. **Request Body Bounds**:
    - `RequestSizeLimitMiddleware` terminates requests > 2MB with HTTP 413.
    - Pydantic models validate input strings, dates, and decimals before domain dispatch.
+4. **Advanced Hardening (Phase 13)**:
+   - Bearer tokens may be stored as `sha256:` digests and are verified in constant
+     time with a full-scan lookup (no timing oracle).
+   - Repeated authentication failures trigger a progressive per-client lockout
+     (`429` + `Retry-After`), cleared by a successful sign-in.
+   - State-changing requests from a foreign browser origin are refused, and
+     `X-Request-ID` / `X-Correlation-ID` are validated before reaching logs.
+   - `TrustedHostMiddleware` enforces the Host allowlist; `/api/` payloads are
+     `no-store`; `Server` / `X-Powered-By` are stripped; COOP and CORP are set.
+   - A bounded, redacted security event stream records failures, lockouts,
+     cross-origin denials and rate-limit trips for SIEM forwarding.
+   - See [`advanced-security.md`](advanced-security.md).
 
 ---
 
 ## 6. Dependency Audit & Accepted Risks
 
-Run via `pip-audit` across 121 dependencies. 9 packages contain CVE advisories:
+Run via `pip-audit` across 122 locked dependencies. 9 packages contain CVE advisories:
 
 | Package | Advisory / CVE | Severity | Analysis & Accepted Risk Rationale |
 |---|---|:---:|---|
