@@ -230,7 +230,7 @@ def security_posture(
     from casefile.secops.posture import evaluate_posture
 
     try:
-        config = load_config(env=env, config_file=config_file)
+        config = load_config(env=env, config_file=config_file, validate=False)
     except ValueError as exc:
         raise click.ClickException(f"configuration rejected: {exc}") from exc
 

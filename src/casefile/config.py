@@ -392,10 +392,16 @@ class AppConfig(BaseModel):
 def load_config(
     env: str | None = None,
     config_file: str | Path | None = None,
+    *,
+    validate: bool = True,
 ) -> AppConfig:
     """
     Load configuration from YAML file and apply environment variable expansions.
     Defaults to CASEFILE_ENV or 'development'.
+
+    When ``validate`` is True (the default) the production fail-closed checks
+    run and may raise ``ValueError``. Pass ``validate=False`` to load an
+    insecure configuration for auditing (e.g. ``casefile security posture``).
     """
     selected_env: str = (
         env if env is not None else (os.environ.get("CASEFILE_ENV") or "development")
@@ -411,19 +417,17 @@ def load_config(
         ]
         target_path = next((p for p in candidates if p.exists()), candidates[0])
 
-    if not target_path.exists():
-        # Fall back to default AppConfig if file not found
+    if target_path.exists():
+        with open(target_path, encoding="utf-8") as f:
+            raw_yaml = yaml.safe_load(f) or {}
+        expanded = _deep_expand(raw_yaml)
+        expanded["environment"] = selected_env
+        cfg = AppConfig.model_validate(expanded)
+    else:
+        # Fall back to defaults when the environment has no config file.
         cfg = AppConfig(environment=selected_env)
+    if validate:
         cfg.validate_production()
-        return cfg
-
-    with open(target_path, encoding="utf-8") as f:
-        raw_yaml = yaml.safe_load(f) or {}
-
-    expanded = _deep_expand(raw_yaml)
-    expanded["environment"] = selected_env
-    cfg = AppConfig.model_validate(expanded)
-    cfg.validate_production()
     return cfg
 
 

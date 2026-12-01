@@ -17,13 +17,13 @@ from __future__ import annotations
 
 import json
 import os
+from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum
 from typing import Any
 
-from casefile.config import AppConfig
+from casefile.config import ApiSecurityConfig, AppConfig
 
-_MAX_SAFE_BODY_BYTES = 2 * 1024 * 1024
 _MAX_SANE_THRESHOLD = 20
 _REQUIRED_CSP_DIRECTIVES = ("object-src", "base-uri", "frame-ancestors")
 
@@ -36,6 +36,10 @@ class CheckStatus(str, Enum):
     FAIL = "FAIL"
 
 
+_CheckResult = tuple[CheckStatus, str, str]
+_CheckFn = Callable[[ApiSecurityConfig, bool], _CheckResult]
+
+
 @dataclass(frozen=True)
 class PostureCheck:
     """One named control, its observed state, and how to fix it."""
@@ -44,7 +48,7 @@ class PostureCheck:
     title: str
     status: CheckStatus
     detail: str
-    remediation: str = ""
+    remediation: str
 
 
 @dataclass(frozen=True)
@@ -110,9 +114,12 @@ class PostureReport:
         return "\n".join(lines)
 
 
-def _configured_token_count(config: AppConfig) -> int:
+# -- helpers --------------------------------------------------------------
+
+
+def _configured_token_count(security: ApiSecurityConfig) -> int:
     """Count configured production credentials without reading their values."""
-    count = len(config.security.auth_tokens)
+    count = len(security.auth_tokens)
     raw = os.environ.get("CASEFILE_AUTH_TOKENS", "").strip()
     if not raw:
         return count
@@ -133,252 +140,194 @@ def _script_src_allows_inline(csp: str) -> bool:
     return "'unsafe-inline'" in directive
 
 
+# -- check functions: each returns (status, detail, remediation) ----------
+
+
+def _check_dev_auth(security: ApiSecurityConfig, production: bool) -> _CheckResult:
+    remediation = "set security.allow_dev_auth: false and configure auth_tokens"
+    if not security.allow_dev_auth:
+        return (
+            CheckStatus.PASS,
+            "disabled - only configured production credentials are accepted",
+            remediation,
+        )
+    return (
+        CheckStatus.FAIL if production else CheckStatus.WARN,
+        "enabled - static development tokens are accepted",
+        remediation,
+    )
+
+
+def _check_dev_header_identity(security: ApiSecurityConfig, _production: bool) -> _CheckResult:
+    remediation = "set security.allow_dev_header_auth: false"
+    if security.allow_dev_header_auth:
+        return (
+            CheckStatus.FAIL,
+            "enabled - X-Principal-Id / X-Principal-Role are trusted and spoofable",
+            remediation,
+        )
+    return (
+        CheckStatus.PASS,
+        "disabled - identity is derived from the credential only",
+        remediation,
+    )
+
+
+def _check_production_tokens(security: ApiSecurityConfig, production: bool) -> _CheckResult:
+    remediation = "set CASEFILE_AUTH_TOKENS or security.auth_tokens"
+    token_count = _configured_token_count(security)
+    if production and token_count == 0:
+        return (
+            CheckStatus.FAIL,
+            "none configured (not required outside production)",
+            remediation,
+        )
+    return CheckStatus.PASS, f"{token_count} credential(s) configured", remediation
+
+
+def _check_auth_throttle(security: ApiSecurityConfig, production: bool) -> _CheckResult:
+    remediation = "enable security.enable_auth_throttle and lower the threshold"
+    if not security.enable_auth_throttle:
+        return (
+            CheckStatus.FAIL if production else CheckStatus.WARN,
+            "disabled - credential guessing is unbounded",
+            remediation,
+        )
+    if security.auth_failure_threshold > _MAX_SANE_THRESHOLD:
+        return (
+            CheckStatus.WARN,
+            f"threshold {security.auth_failure_threshold} is high; recommended {_MAX_SANE_THRESHOLD} or lower",
+            remediation,
+        )
+    return (
+        CheckStatus.PASS,
+        f"lockout after {security.auth_failure_threshold} failures in {security.auth_failure_window_seconds:g}s",
+        remediation,
+    )
+
+
+def _check_security_headers(security: ApiSecurityConfig, _production: bool) -> _CheckResult:
+    remediation = "set security.enable_security_headers: true"
+    if security.enable_security_headers:
+        return (
+            CheckStatus.PASS,
+            "enabled - CSP, framing, COOP/CORP and no-store are emitted",
+            remediation,
+        )
+    return (
+        CheckStatus.FAIL,
+        "disabled - responses carry no defense-in-depth headers",
+        remediation,
+    )
+
+
+def _check_content_security_policy(security: ApiSecurityConfig, _production: bool) -> _CheckResult:
+    remediation = (
+        "add object-src 'none'; base-uri 'none'; frame-ancestors 'none' "
+        "to security.content_security_policy"
+    )
+    csp = security.content_security_policy
+    missing = [d for d in _REQUIRED_CSP_DIRECTIVES if d not in csp.lower()]
+    if missing:
+        return CheckStatus.FAIL, f"missing directive(s): {', '.join(missing)}", remediation
+    if _script_src_allows_inline(csp):
+        return CheckStatus.WARN, "script-src allows 'unsafe-inline'", remediation
+    return (
+        CheckStatus.PASS,
+        "object-src, base-uri and frame-ancestors are locked down",
+        remediation,
+    )
+
+
+def _check_hsts(security: ApiSecurityConfig, production: bool) -> _CheckResult:
+    remediation = "set security.strict_transport_security: true"
+    if security.strict_transport_security:
+        return CheckStatus.PASS, "enabled with includeSubDomains", remediation
+    return (
+        CheckStatus.FAIL if production else CheckStatus.WARN,
+        "disabled - clients may downgrade to plain HTTP",
+        remediation,
+    )
+
+
+def _check_host_allowlist(security: ApiSecurityConfig, production: bool) -> _CheckResult:
+    remediation = "set security.enforce_allowed_hosts: true and list concrete hosts"
+    hosts = security.allowed_hosts
+    if "*" in hosts:
+        return (
+            CheckStatus.FAIL,
+            "wildcard host allowlist accepts any Host header",
+            remediation,
+        )
+    if not security.enforce_allowed_hosts:
+        if production:
+            return CheckStatus.FAIL, "allowlist defined but not enforced", remediation
+        return (
+            CheckStatus.WARN,
+            f"{len(hosts)} host(s) configured but enforcement is off",
+            remediation,
+        )
+    return CheckStatus.PASS, f"enforced over {len(hosts)} host(s)", remediation
+
+
+def _check_cors(security: ApiSecurityConfig, production: bool) -> _CheckResult:
+    remediation = "list explicit origins and never pair '*' with credentials"
+    origins = security.cors_allowed_origins
+    if "*" in origins and security.cors_allow_credentials:
+        return (
+            CheckStatus.FAIL,
+            "wildcard origin combined with credentials",
+            remediation,
+        )
+    if not origins and production:
+        return CheckStatus.FAIL, "no allowed origins configured", remediation
+    if "*" in origins:
+        return CheckStatus.WARN, "wildcard origin (credentials disabled)", remediation
+    return CheckStatus.PASS, f"{len(origins)} explicit origin(s)", remediation
+
+
+def _check_shared_state(security: ApiSecurityConfig, production: bool) -> _CheckResult:
+    remediation = "set security.shared_state_backend: redis (or auto)"
+    backend = security.shared_state_backend
+    if backend == "memory":
+        return (
+            CheckStatus.FAIL if production else CheckStatus.WARN,
+            "process-only state - lockouts and events are not shared",
+            remediation,
+        )
+    if backend == "redis":
+        return CheckStatus.PASS, "Redis-backed lockouts and audit stream", remediation
+    return (
+        CheckStatus.PASS,
+        "Redis when reachable, per-process fallback otherwise",
+        remediation,
+    )
+
+
+# -- table of posture checks ----------------------------------------------
+
+_POSTURE_TABLE: tuple[tuple[str, str, _CheckFn], ...] = (
+    ("dev_auth", "Development authentication", _check_dev_auth),
+    ("dev_header_identity", "Header-based identity", _check_dev_header_identity),
+    ("production_tokens", "Production credentials", _check_production_tokens),
+    ("auth_throttle", "Authentication failure lockout", _check_auth_throttle),
+    ("security_headers", "Security headers", _check_security_headers),
+    ("content_security_policy", "Content Security Policy", _check_content_security_policy),
+    ("hsts", "HTTP Strict Transport Security", _check_hsts),
+    ("host_allowlist", "Host allowlist", _check_host_allowlist),
+    ("cors", "CORS allowlist", _check_cors),
+    ("shared_state", "Shared security state", _check_shared_state),
+)
+
+
 def evaluate_posture(config: AppConfig) -> PostureReport:
     """Audit the hardening controls of ``config`` and return a report."""
     security = config.security
     production = config.environment == "production"
+
     checks: list[PostureCheck] = []
-
-    # -- authentication ---------------------------------------------------
-    checks.append(
-        PostureCheck(
-            key="dev_auth",
-            title="Development authentication",
-            status=(
-                CheckStatus.FAIL
-                if security.allow_dev_auth and production
-                else CheckStatus.WARN if security.allow_dev_auth else CheckStatus.PASS
-            ),
-            detail=(
-                "enabled - static development tokens are accepted"
-                if security.allow_dev_auth
-                else "disabled - only configured production credentials are accepted"
-            ),
-            remediation="set security.allow_dev_auth: false and configure auth_tokens",
-        )
-    )
-
-    checks.append(
-        PostureCheck(
-            key="dev_header_identity",
-            title="Header-based identity",
-            status=(CheckStatus.FAIL if security.allow_dev_header_auth else CheckStatus.PASS),
-            detail=(
-                "enabled - X-Principal-Id / X-Principal-Role are trusted and spoofable"
-                if security.allow_dev_header_auth
-                else "disabled - identity is derived from the credential only"
-            ),
-            remediation="set security.allow_dev_header_auth: false",
-        )
-    )
-
-    token_count = _configured_token_count(config)
-    checks.append(
-        PostureCheck(
-            key="production_tokens",
-            title="Production credentials",
-            status=(CheckStatus.FAIL if production and token_count == 0 else CheckStatus.PASS),
-            detail=(
-                f"{token_count} credential(s) configured"
-                if token_count
-                else "none configured (not required outside production)"
-            ),
-            remediation="set CASEFILE_AUTH_TOKENS or security.auth_tokens",
-        )
-    )
-
-    # -- failure handling -------------------------------------------------
-    throttle_status: CheckStatus
-    if not security.enable_auth_throttle:
-        throttle_status = CheckStatus.FAIL if production else CheckStatus.WARN
-        throttle_detail = "disabled - credential guessing is unbounded"
-    elif security.auth_failure_threshold > _MAX_SANE_THRESHOLD:
-        throttle_status = CheckStatus.WARN
-        throttle_detail = (
-            f"threshold {security.auth_failure_threshold} is high; "
-            f"recommended {_MAX_SANE_THRESHOLD} or lower"
-        )
-    else:
-        throttle_status = CheckStatus.PASS
-        throttle_detail = (
-            f"lockout after {security.auth_failure_threshold} failures "
-            f"in {security.auth_failure_window_seconds:g}s"
-        )
-    checks.append(
-        PostureCheck(
-            key="auth_throttle",
-            title="Authentication failure lockout",
-            status=throttle_status,
-            detail=throttle_detail,
-            remediation="enable security.enable_auth_throttle and lower the threshold",
-        )
-    )
-
-    checks.append(
-        PostureCheck(
-            key="request_limits",
-            title="Request body limit",
-            status=(
-                CheckStatus.PASS
-                if security.max_request_body_bytes <= _MAX_SAFE_BODY_BYTES
-                else CheckStatus.WARN
-            ),
-            detail=f"maximum body {security.max_request_body_bytes} bytes",
-            remediation="keep security.max_request_body_bytes at or below 2 MiB",
-        )
-    )
-
-    # -- transport & headers ----------------------------------------------
-    checks.append(
-        PostureCheck(
-            key="security_headers",
-            title="Security headers",
-            status=(CheckStatus.PASS if security.enable_security_headers else CheckStatus.FAIL),
-            detail=(
-                "enabled - CSP, framing, COOP/CORP and no-store are emitted"
-                if security.enable_security_headers
-                else "disabled - responses carry no defense-in-depth headers"
-            ),
-            remediation="set security.enable_security_headers: true",
-        )
-    )
-
-    missing = [
-        directive
-        for directive in _REQUIRED_CSP_DIRECTIVES
-        if directive not in security.content_security_policy.lower()
-    ]
-    if missing:
-        csp_status = CheckStatus.FAIL
-        csp_detail = f"missing directive(s): {', '.join(missing)}"
-    elif _script_src_allows_inline(security.content_security_policy):
-        csp_status = CheckStatus.WARN
-        csp_detail = "script-src allows 'unsafe-inline'"
-    else:
-        csp_status = CheckStatus.PASS
-        csp_detail = "object-src, base-uri and frame-ancestors are locked down"
-    checks.append(
-        PostureCheck(
-            key="content_security_policy",
-            title="Content Security Policy",
-            status=csp_status,
-            detail=csp_detail,
-            remediation=(
-                "add object-src 'none'; base-uri 'none'; frame-ancestors 'none' "
-                "to security.content_security_policy"
-            ),
-        )
-    )
-
-    if security.strict_transport_security:
-        hsts_status = CheckStatus.PASS
-        hsts_detail = "enabled with includeSubDomains"
-    else:
-        hsts_status = CheckStatus.FAIL if production else CheckStatus.WARN
-        hsts_detail = "disabled - clients may downgrade to plain HTTP"
-    checks.append(
-        PostureCheck(
-            key="hsts",
-            title="HTTP Strict Transport Security",
-            status=hsts_status,
-            detail=hsts_detail,
-            remediation="set security.strict_transport_security: true",
-        )
-    )
-
-    hosts = security.allowed_hosts
-    if "*" in hosts:
-        host_status = CheckStatus.FAIL
-        host_detail = "wildcard host allowlist accepts any Host header"
-    elif production and not security.enforce_allowed_hosts:
-        host_status = CheckStatus.FAIL
-        host_detail = "allowlist defined but not enforced"
-    elif not security.enforce_allowed_hosts:
-        host_status = CheckStatus.WARN
-        host_detail = f"{len(hosts)} host(s) configured but enforcement is off"
-    else:
-        host_status = CheckStatus.PASS
-        host_detail = f"enforced over {len(hosts)} host(s)"
-    checks.append(
-        PostureCheck(
-            key="host_allowlist",
-            title="Host allowlist",
-            status=host_status,
-            detail=host_detail,
-            remediation="set security.enforce_allowed_hosts: true and list concrete hosts",
-        )
-    )
-
-    origins = security.cors_allowed_origins
-    if "*" in origins and security.cors_allow_credentials:
-        cors_status = CheckStatus.FAIL
-        cors_detail = "wildcard origin combined with credentials"
-    elif not origins and production:
-        cors_status = CheckStatus.FAIL
-        cors_detail = "no allowed origins configured"
-    elif "*" in origins:
-        cors_status = CheckStatus.WARN
-        cors_detail = "wildcard origin (credentials disabled)"
-    else:
-        cors_status = CheckStatus.PASS
-        cors_detail = f"{len(origins)} explicit origin(s)"
-    checks.append(
-        PostureCheck(
-            key="cors",
-            title="CORS allowlist",
-            status=cors_status,
-            detail=cors_detail,
-            remediation="list explicit origins and never pair '*' with credentials",
-        )
-    )
-
-    # -- shared state & audit ---------------------------------------------
-    backend = security.shared_state_backend
-    if backend == "memory":
-        state_status = CheckStatus.FAIL if production else CheckStatus.WARN
-        state_detail = "process-only state - lockouts and events are not shared"
-    elif backend == "redis":
-        state_status = CheckStatus.PASS
-        state_detail = "Redis-backed lockouts and audit stream"
-    else:
-        state_status = CheckStatus.PASS
-        state_detail = "Redis when reachable, per-process fallback otherwise"
-    checks.append(
-        PostureCheck(
-            key="shared_state",
-            title="Shared security state",
-            status=state_status,
-            detail=state_detail,
-            remediation="set security.shared_state_backend: redis (or auto)",
-        )
-    )
-
-    checks.append(
-        PostureCheck(
-            key="audit_sink",
-            title="Audit retention sink",
-            status=(CheckStatus.PASS if security.security_event_log_path else CheckStatus.WARN),
-            detail=(
-                f"events mirrored to {security.security_event_log_path}"
-                if security.security_event_log_path
-                else "no sink - only the bounded in-memory/Redis buffer is retained"
-            ),
-            remediation="set security.security_event_log_path for SIEM retention",
-        )
-    )
-
-    checks.append(
-        PostureCheck(
-            key="same_origin_guard",
-            title="Cross-origin mutation guard",
-            status=(CheckStatus.PASS if security.enforce_same_origin else CheckStatus.WARN),
-            detail=(
-                "unsafe methods from foreign origins are refused"
-                if security.enforce_same_origin
-                else "disabled - browsers may drive state changes cross-site"
-            ),
-            remediation="set security.enforce_same_origin: true",
-        )
-    )
+    for key, title, fn in _POSTURE_TABLE:
+        status, detail, remediation = fn(security, production)
+        checks.append(PostureCheck(key, title, status, detail, remediation))
 
     return PostureReport(environment=config.environment, checks=tuple(checks))

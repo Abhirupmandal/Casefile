@@ -13,12 +13,9 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from casefile.api.auth import Principal, Role
-    from casefile.api.service import ApiService
+    from casefile.api.auth import Role
 
 __all__ = [
-    "ApiService",
-    "Principal",
     "Role",
     "create_app",
 ]
@@ -30,12 +27,8 @@ def __getattr__(name: str) -> Any:
         from casefile.api.app import create_app
 
         return create_app
-    if name in {"Principal", "Role"}:
-        from casefile.api.auth import Principal, Role
+    if name == "Role":
+        from casefile.api.auth import Role
 
-        return {"Principal": Principal, "Role": Role}[name]
-    if name == "ApiService":
-        from casefile.api.service import ApiService
-
-        return ApiService
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+        return Role
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

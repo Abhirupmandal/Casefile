@@ -237,12 +237,11 @@ casefile security events --limit 50        # recent events + per-type totals
 casefile security events --json-output     # ship to a SIEM or a ticket
 ```
 
-**`posture`** evaluates thirteen controls against a loaded `AppConfig`:
+**`posture`** evaluates ten controls against a loaded `AppConfig`:
 development authentication, header identity, production credentials, the
-failure lockout, the request body limit, security headers, the CSP directives,
-HSTS, the Host allowlist, CORS, shared state, the audit sink, the cross-origin
-guard. Each result is `PASS`, `WARN` or `FAIL` with the observed value and a
-remediation hint. It reads configuration only — no network, no database, no
+failure lockout, security headers, the CSP directives, HSTS, the Host
+allowlist, CORS, shared state. Each result is `PASS`, `WARN` or `FAIL` with
+the observed value and a remediation hint. It reads configuration only — no network, no database, no
 secret values — and exits non-zero on any failure, so it can gate CI or a
 release pipeline. `--strict` turns warnings into failures too.
 

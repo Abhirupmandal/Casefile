@@ -383,7 +383,7 @@ sequenceDiagram
 | **Surface** | 14 routers / 45 route handlers under `/api/v1`, plus `/health`, `/ready`, `/console` |
 | **Budgets** | 7 dimensions: input/output/total tokens, cost, steps, wall clock, rework |
 | **Evaluation** | 30-case dataset + G01–G15 golden scenarios, checkpoint replay |
-| **Tests** | 1,283 across unit, integration, security and evaluation suites; 90% line coverage |
+| **Tests** | 946 across unit, integration, security and evaluation suites; 90% line coverage |
 
 ---
 
@@ -602,11 +602,11 @@ Measured on the current `main` (Python 3.11, deterministic provider):
 
 | Suite | Collected | Result |
 |---|---|---|
-| Unit (`-m unit`) | 971 | 633 passed, 338 deselected |
+| Unit (`-m unit`) | 621 | 621 passed, 415 deselected |
 | Integration | 141 | 139 passed, 2 skipped |
 | Security | 160 | 160 passed |
-| Evaluation | 24 | run inside the evaluation suite |
-| **All suites** | **1,283** | **1,281 passed, 2 skipped** |
+| Evaluation | 24 | 24 passed |
+| **All suites** | **946** | **944 passed, 2 skipped** |
 | Line coverage | 14,119 statements | **90%** (1,470 missed) |
 
 Local notes:
