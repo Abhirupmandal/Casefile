@@ -197,5 +197,142 @@ def serve(host: str, port: int, reload: bool) -> None:
     uvicorn.run("casefile.api.app:app", host=host, port=port, reload=reload)
 
 
+# ---------------------------------------------------------------------------
+# Security operations
+# ---------------------------------------------------------------------------
+
+
+@main.group()
+def security() -> None:
+    """Audit configuration posture, work with credential digests, read events."""
+
+
+@security.command("posture")
+@click.option("--env", default=None, help="Environment to audit (defaults to CASEFILE_ENV).")
+@click.option("--config", "config_file", default=None, help="Path to a YAML config file to audit.")
+@click.option("--strict", is_flag=True, help="Treat warnings as failures too.")
+@click.option("--json-output", "as_json", is_flag=True, help="Emit machine-readable JSON.")
+@click.pass_context
+def security_posture(
+    ctx: click.Context,
+    env: str | None,
+    config_file: str | None,
+    strict: bool,
+    as_json: bool,
+) -> None:
+    """Check hardening controls against a loaded configuration.
+
+    Exits non-zero when a check fails, so it can gate CI or a release.
+    """
+    import json
+
+    from casefile.config import load_config
+    from casefile.secops.posture import evaluate_posture
+
+    try:
+        config = load_config(env=env, config_file=config_file)
+    except ValueError as exc:
+        raise click.ClickException(f"configuration rejected: {exc}") from exc
+
+    report = evaluate_posture(config)
+    click.echo(json.dumps(report.to_dict(), indent=2) if as_json else report.render())
+    if not report.passed(strict=strict):
+        ctx.exit(1)
+
+
+def _read_token_argument(token: str | None, from_stdin: bool) -> str:
+    """Read a credential from the argument or from stdin without echoing it."""
+    import sys
+
+    value = sys.stdin.read().strip() if from_stdin else (token or "").strip()
+    if not value:
+        raise click.UsageError("provide a TOKEN argument or pass --stdin")
+    return value
+
+
+@security.command("digest")
+@click.argument("token", required=False)
+@click.option("--stdin", "from_stdin", is_flag=True, help="Read the token from stdin.")
+def security_digest(token: str | None, from_stdin: bool) -> None:
+    """Print the sha256 digest to store instead of a plaintext token."""
+    from casefile.secops.tokens import digest_credential
+
+    value = _read_token_argument(token, from_stdin)
+    try:
+        click.echo(digest_credential(value))
+    except ValueError as exc:
+        raise click.ClickException(str(exc)) from exc
+
+
+@security.command("verify")
+@click.argument("token", required=False)
+@click.option("--digest", "digest_value", required=True, help="Stored token or digest.")
+@click.option("--stdin", "from_stdin", is_flag=True, help="Read the token from stdin.")
+@click.pass_context
+def security_verify(
+    ctx: click.Context,
+    token: str | None,
+    digest_value: str,
+    from_stdin: bool,
+) -> None:
+    """Check a presented token against a stored token or digest in constant time."""
+    from casefile.secops.tokens import verify_credential
+
+    value = _read_token_argument(token, from_stdin)
+    if verify_credential(value, digest_value.strip()):
+        click.echo("OK: the token matches the stored credential")
+        return
+    click.echo("MISMATCH: the token does not match the stored credential")
+    ctx.exit(1)
+
+
+@security.command("events")
+@click.option(
+    "--env", default=None, help="Environment whose backend to read (defaults to CASEFILE_ENV)."
+)
+@click.option("--config", "config_file", default=None, help="Path to a YAML config file.")
+@click.option(
+    "--limit",
+    default=20,
+    show_default=True,
+    type=click.IntRange(1, 500),
+    help="How many recent events to show.",
+)
+@click.option("--json-output", "as_json", is_flag=True, help="Emit machine-readable JSON.")
+def security_events(
+    env: str | None,
+    config_file: str | None,
+    limit: int,
+    as_json: bool,
+) -> None:
+    """Show recent security events and per-type totals from the active backend."""
+    import json
+
+    from casefile.config import load_config
+    from casefile.secops.events import collect_security_events
+
+    config = load_config(env=env, config_file=config_file)
+    summary = collect_security_events(config, limit=limit)
+
+    if as_json:
+        click.echo(json.dumps(summary.to_dict(), indent=2))
+        return
+
+    click.echo(f"Security events (backend: {summary.backend})")
+    click.echo("-" * 64)
+    if not summary.counts:
+        click.echo("No events recorded by this backend yet.")
+        return
+    for event_type, total in sorted(summary.counts.items()):
+        click.echo(f"{total:>5}  {event_type}")
+    click.echo("-" * 64)
+    for event in summary.events:
+        stamp = f"{event.occurred_at:.0f}"
+        click.echo(
+            f"[{event.severity:<7}] {event.event_type} {event.outcome} "
+            f"actor={event.principal_id or '-'} client={event.client or '-'} at={stamp}"
+        )
+
+
 if __name__ == "__main__":
     main()
