@@ -13,7 +13,7 @@ import re
 from decimal import Decimal
 from functools import lru_cache
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import yaml
 from pydantic import BaseModel, Field, SecretStr
@@ -331,6 +331,9 @@ class ApiSecurityConfig(BaseModel):
     # Bounded in-memory security audit stream (optionally mirrored to a file).
     security_event_buffer_size: int = Field(default=512, ge=16, le=65536)
     security_event_log_path: str | None = Field(default=None)
+    # Where auth-failure counters and the audit stream live. ``auto`` uses Redis
+    # when it answers (shared by every worker) and otherwise keeps state local.
+    shared_state_backend: Literal["auto", "memory", "redis"] = Field(default="auto")
 
 
 class AppConfig(BaseModel):
@@ -378,6 +381,11 @@ class AppConfig(BaseModel):
             if self.security.allow_dev_header_auth:
                 raise ValueError(
                     "Insecure configuration: allow_dev_header_auth must be disabled in production"
+                )
+            if self.security.shared_state_backend == "memory":
+                raise ValueError(
+                    "Insecure configuration: memory-only security state is not permitted "
+                    "in production (lockouts and audit events would not be shared across workers)"
                 )
 
 

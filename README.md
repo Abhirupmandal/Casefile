@@ -383,7 +383,7 @@ sequenceDiagram
 | **Surface** | 14 routers / 45 route handlers under `/api/v1`, plus `/health`, `/ready`, `/console` |
 | **Budgets** | 7 dimensions: input/output/total tokens, cost, steps, wall clock, rework |
 | **Evaluation** | 30-case dataset + G01–G15 golden scenarios, checkpoint replay |
-| **Tests** | 1,255 across unit, integration, security and evaluation suites; 90% line coverage |
+| **Tests** | 1,283 across unit, integration, security and evaluation suites; 90% line coverage |
 
 ---
 
@@ -604,9 +604,9 @@ Measured on the current `main` (Python 3.11, deterministic provider):
 |---|---|---|
 | Unit (`-m unit`) | 971 | 633 passed, 338 deselected |
 | Integration | 141 | 139 passed, 2 skipped |
-| Security | 119 | 119 passed |
+| Security | 160 | 160 passed |
 | Evaluation | 24 | run inside the evaluation suite |
-| **All suites** | **1,255** | **1,253 passed, 2 skipped** |
+| **All suites** | **1,283** | **1,281 passed, 2 skipped** |
 | Line coverage | 14,119 statements | **90%** (1,470 missed) |
 
 Local notes:
@@ -641,19 +641,37 @@ Local notes:
   and are compared in constant time, with a full-scan lookup that removes the
   timing oracle.
 - **Credential guessing**: repeated authentication failures lock the client out
-  progressively (`429` + `Retry-After`) instead of allowing unlimited attempts.
+  progressively (`429` + `Retry-After`) instead of allowing unlimited attempts;
+  the counters live in Redis so every worker honours the same lockout.
 - **Cross-site mutations**: state-changing requests from a foreign browser
   origin are refused, and correlation headers are validated before they reach
   logs or responses.
 - **Response hardening**: strict CSP, HSTS, COOP/CORP, `no-store` on `/api/`
   payloads, stripped `Server` banner, and an opt-in Host allowlist.
-- **Incident visibility**: a bounded, redacted security event stream records
+- **Incident visibility**: a bounded, redacted security event stream — shared
+  through Redis and mirrored to a JSON-lines sink when configured — records
   authentication failures, lockouts, cross-origin denials and rate limits for
   SIEM forwarding.
 
 Details in [`docs/security.md`](docs/security.md),
 [`docs/advanced-security.md`](docs/advanced-security.md) and
-[`SECURITY.md`](SECURITY.md); reporting process in [`SECURITY.md`](SECURITY.md).
+[`docs/cybersecurity-concepts.md`](docs/cybersecurity-concepts.md) — the last
+maps every control to STRIDE, the OWASP Top 10, NIST CSF 2.0 and MITRE ATT&CK.
+Reporting process in [`SECURITY.md`](SECURITY.md).
+
+### Security operations
+
+```bash
+poetry run casefile security posture             # audit the loaded config; non-zero on failure
+poetry run casefile security posture --strict    # also fail on warnings (CI gate)
+poetry run casefile security digest --stdin      # sha256 digest to store instead of a token
+poetry run casefile security verify TOKEN --digest sha256:...
+poetry run casefile security events --limit 50   # recent events and per-type totals
+```
+
+`posture` reads configuration only — no network, no database, no secrets — so it
+can gate CI or a release. `events` reads whichever backend the configuration
+selects, including the shared Redis stream in a multi-worker deployment.
 
 ---
 
@@ -723,6 +741,7 @@ casefile/
 | [`docs/failure-modes.md`](docs/failure-modes.md) / [`docs/failure-injection.md`](docs/failure-injection.md) | Failure taxonomy and injection harness |
 | [`docs/observability.md`](docs/observability.md) | Tracing, metrics, logging |
 | [`docs/security.md`](docs/security.md) / [`docs/threat-model.md`](docs/threat-model.md) | Security boundaries, threat model |
+| [`docs/cybersecurity-concepts.md`](docs/cybersecurity-concepts.md) | Security objectives, design principles, framework mapping (STRIDE, OWASP, NIST CSF, ATT&CK) |
 | [`docs/testing.md`](docs/testing.md) | Testing strategy |
 | [`docs/deployment.md`](docs/deployment.md) / [`docs/operations-console.md`](docs/operations-console.md) | Deployment and operator console |
 | [`docs/roadmap.md`](docs/roadmap.md) | Phase-by-phase roadmap and completion reports |

@@ -30,6 +30,7 @@ import time
 from collections import deque
 from collections.abc import Mapping
 from typing import Any, Final
+from uuid import uuid4
 
 from pydantic import BaseModel, Field
 
@@ -126,6 +127,7 @@ class SecurityEventLog:
     def __init__(self, capacity: int = _MAX_EVENTS_DEFAULT, sink_path: str | None = None) -> None:
         if capacity < 1:
             raise ValueError("security event buffer capacity must be positive")
+        self.capacity = capacity
         self._events: deque[SecurityEvent] = deque(maxlen=capacity)
         self._counts: dict[str, int] = {}
         self._lock = threading.Lock()
@@ -334,3 +336,280 @@ def reset_security_state() -> None:
     if _GLOBAL_THROTTLE is not None:
         _GLOBAL_THROTTLE.reset()
     _GLOBAL_EVENT_LOG.reset()
+
+
+# ---------------------------------------------------------------------------
+# Shared state for multi-worker deployments
+# ---------------------------------------------------------------------------
+
+_SHARED_STATE_BACKENDS: Final[tuple[str, ...]] = ("auto", "memory", "redis")
+
+
+class RedisAuthFailureThrottle(AuthFailureThrottle):
+    """Auth-failure throttle shared by every worker through Redis.
+
+    Failure stamps live in a sorted set per client and lockouts in a TTL key, so
+    a client locked out by one worker is locked out for all of them. The
+    in-memory implementation remains the fallback: when Redis is unreachable the
+    object degrades to single-process behaviour instead of failing requests.
+    """
+
+    def __init__(
+        self,
+        client: Any,
+        *,
+        threshold: int = _DEFAULT_THRESHOLD,
+        window_seconds: float = _DEFAULT_WINDOW_SECONDS,
+        cap_seconds: float = _DEFAULT_LOCKOUT_CAP_SECONDS,
+        key_prefix: str = "casefile:security:auth",
+    ) -> None:
+        super().__init__(
+            threshold=threshold, window_seconds=window_seconds, cap_seconds=cap_seconds
+        )
+        self._client = client
+        self._prefix = key_prefix.rstrip(":")
+
+    def _fail_key(self, key: str) -> str:
+        return f"{self._prefix}:fail:{key}"
+
+    def _lock_key(self, key: str) -> str:
+        return f"{self._prefix}:lock:{key}"
+
+    def _count_key(self, key: str) -> str:
+        return f"{self._prefix}:count:{key}"
+
+    def locked_for(self, key: str) -> float:
+        try:
+            ttl_ms = int(self._client.pttl(self._lock_key(key)))
+        except Exception:
+            logger.debug("redis lockout lookup failed; using local state", exc_info=True)
+            return super().locked_for(key)
+        if ttl_ms <= 0:
+            return 0.0
+        return round(ttl_ms / 1000.0, 2)
+
+    def register_failure(self, key: str) -> float:
+        try:
+            return self._register_failure_shared(key)
+        except Exception:
+            logger.debug("redis failure counter unavailable; using local state", exc_info=True)
+            return super().register_failure(key)
+
+    def _register_failure_shared(self, key: str) -> float:
+        now = time.time()
+        fail_key = self._fail_key(key)
+        self._client.zremrangebyscore(fail_key, "-inf", now - self.window_seconds)
+        failures = int(self._client.zcard(fail_key))
+        if failures + 1 < self.threshold:
+            self._client.zadd(fail_key, {f"{now}:{uuid4().hex}": now})
+            self._client.expire(fail_key, int(self.window_seconds) + 5)
+            return 0.0
+
+        # Threshold reached: escalate the lockout. The counter makes the
+        # backoff survive worker restarts and stays capped.
+        count_key = self._count_key(key)
+        prior_lockouts = int(self._client.incr(count_key))
+        self._client.expire(count_key, int(self.cap_seconds * 2) + 60)
+        multiplier = 2.0 ** min(max(prior_lockouts - 1, 0), _MAX_BACKOFF_DOUBLINGS)
+        lockout = min(self.cap_seconds, self.window_seconds * multiplier)
+        self._client.delete(fail_key)
+        self._client.set(self._lock_key(key), str(lockout), px=max(1, int(lockout * 1000)))
+        return round(lockout, 2)
+
+    def register_success(self, key: str) -> None:
+        try:
+            self._client.delete(self._fail_key(key), self._lock_key(key), self._count_key(key))
+        except Exception:
+            logger.debug("redis lockout reset failed", exc_info=True)
+        super().register_success(key)
+
+    def reset(self) -> None:
+        try:
+            keys = list(self._client.keys(f"{self._prefix}:*"))
+            if keys:
+                self._client.delete(*keys)
+        except Exception:
+            logger.debug("redis security state reset failed", exc_info=True)
+        super().reset()
+
+
+class RedisSecurityEventLog(SecurityEventLog):
+    """Security audit stream shared by every worker through Redis.
+
+    Events are always recorded in the local buffer first (so a Redis outage
+    loses nothing for this process) and then mirrored into a capped Redis list
+    with per-type counters. Reads prefer Redis and fall back to the local
+    buffer, so the audit trail survives a worker restart without Redis holding
+    every historical event.
+    """
+
+    def __init__(
+        self,
+        client: Any,
+        *,
+        capacity: int = _MAX_EVENTS_DEFAULT,
+        sink_path: str | None = None,
+        key_prefix: str = "casefile:security:events",
+    ) -> None:
+        super().__init__(capacity=capacity, sink_path=sink_path)
+        self._client = client
+        prefix = key_prefix.rstrip(":")
+        self._stream_key = f"{prefix}:stream"
+        self._counts_key = f"{prefix}:counts"
+
+    def emit(
+        self,
+        event_type: str,
+        *,
+        outcome: str,
+        severity: str = "WARNING",
+        principal_id: str | None = None,
+        client: str | None = None,
+        request_id: str | None = None,
+        detail: Mapping[str, Any] | None = None,
+    ) -> SecurityEvent:
+        event = super().emit(
+            event_type,
+            outcome=outcome,
+            severity=severity,
+            principal_id=principal_id,
+            client=client,
+            request_id=request_id,
+            detail=detail,
+        )
+        try:
+            self._client.lpush(self._stream_key, json.dumps(event.model_dump(), sort_keys=True))
+            self._client.ltrim(self._stream_key, 0, self.capacity - 1)
+            self._client.hincrby(self._counts_key, event.event_type, 1)
+        except Exception:
+            logger.debug("shared security event stream unavailable", exc_info=True)
+        return event
+
+    def snapshot(self) -> list[SecurityEvent]:
+        try:
+            raw = self._client.lrange(self._stream_key, 0, self.capacity - 1)
+            events = [SecurityEvent.model_validate(json.loads(item)) for item in raw]
+        except Exception:
+            logger.debug("shared security event stream unavailable", exc_info=True)
+            return super().snapshot()
+        return list(reversed(events))
+
+    def counts(self) -> dict[str, int]:
+        try:
+            raw = self._client.hgetall(self._counts_key) or {}
+            return {str(field): int(value) for field, value in raw.items()}
+        except Exception:
+            logger.debug("shared security event counters unavailable", exc_info=True)
+            return super().counts()
+
+    def reset(self) -> None:
+        try:
+            self._client.delete(self._stream_key, self._counts_key)
+        except Exception:
+            logger.debug("shared security state reset failed", exc_info=True)
+        super().reset()
+
+
+def _connect_redis(
+    host: str,
+    port: int,
+    db: int,
+    socket_timeout: float,
+) -> Any | None:
+    """Open a Redis client and prove it answers; ``None`` when it does not."""
+    timeout = max(0.1, socket_timeout)
+    try:
+        import redis
+
+        client = redis.Redis(
+            host=host,
+            port=port,
+            db=db,
+            socket_timeout=timeout,
+            socket_connect_timeout=timeout,
+            decode_responses=True,
+        )
+        client.ping()
+    except Exception:
+        logger.debug("redis unavailable for shared security state", exc_info=True)
+        return None
+    return client
+
+
+def build_security_state(
+    *,
+    backend: str = "auto",
+    redis_host: str = "localhost",
+    redis_port: int = 6379,
+    redis_db: int = 0,
+    redis_socket_timeout: float = 0.5,
+    capacity: int = _MAX_EVENTS_DEFAULT,
+    sink_path: str | None = None,
+    throttle_threshold: int = _DEFAULT_THRESHOLD,
+    throttle_window_seconds: float = _DEFAULT_WINDOW_SECONDS,
+    throttle_cap_seconds: float = _DEFAULT_LOCKOUT_CAP_SECONDS,
+    enable_throttle: bool = True,
+    announce_fallback: bool = True,
+) -> tuple[SecurityEventLog, AuthFailureThrottle | None]:
+    """Build the security state, preferring Redis so every worker shares it.
+
+    ``auto`` uses Redis when it answers and falls back to per-process state
+    (recording a ``security.state_degraded`` event) when it does not. ``memory``
+    never contacts Redis; ``redis`` still degrades gracefully rather than
+    failing closed, because losing lockouts is preferable to losing the API.
+
+    ``announce_fallback`` should be ``False`` for read-only tooling: auditing the
+    stream must not write a degraded event into the stream it is reading.
+    """
+    mode = (backend or "auto").strip().lower()
+    if mode not in _SHARED_STATE_BACKENDS:
+        raise ValueError(
+            f"unknown shared security state backend {backend!r}; "
+            f"expected one of {', '.join(_SHARED_STATE_BACKENDS)}"
+        )
+
+    local_log = SecurityEventLog(capacity=capacity, sink_path=sink_path)
+    local_throttle: AuthFailureThrottle | None = (
+        AuthFailureThrottle(
+            threshold=throttle_threshold,
+            window_seconds=throttle_window_seconds,
+            cap_seconds=throttle_cap_seconds,
+        )
+        if enable_throttle
+        else None
+    )
+    if mode == "memory":
+        return local_log, local_throttle
+
+    client = _connect_redis(redis_host, redis_port, redis_db, redis_socket_timeout)
+    if client is None:
+        if announce_fallback:
+            logger.warning(
+                "shared security state unavailable; using per-process state "
+                "(lockouts and audit events will not be shared across workers)"
+            )
+        if announce_fallback:
+            local_log.emit(
+                "security.state_degraded",
+                outcome="fallback",
+                severity="ERROR",
+                detail={
+                    "backend": mode,
+                    "redis_host": redis_host,
+                    "redis_port": redis_port,
+                },
+            )
+        return local_log, local_throttle
+
+    shared_log = RedisSecurityEventLog(client, capacity=capacity, sink_path=sink_path)
+    shared_throttle: RedisAuthFailureThrottle | None = (
+        RedisAuthFailureThrottle(
+            client,
+            threshold=throttle_threshold,
+            window_seconds=throttle_window_seconds,
+            cap_seconds=throttle_cap_seconds,
+        )
+        if enable_throttle
+        else None
+    )
+    return shared_log, shared_throttle

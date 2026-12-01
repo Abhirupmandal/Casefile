@@ -86,7 +86,9 @@ Replay allows operators to test new logic or investigate historical claims safel
      `no-store`; `Server` / `X-Powered-By` are stripped; COOP and CORP are set.
    - A bounded, redacted security event stream records failures, lockouts,
      cross-origin denials and rate-limit trips for SIEM forwarding.
-   - See [`advanced-security.md`](advanced-security.md).
+   - See [`advanced-security.md`](advanced-security.md) for operations and
+     [`cybersecurity-concepts.md`](cybersecurity-concepts.md) for the mapping to
+     STRIDE, OWASP Top 10, NIST CSF 2.0 and MITRE ATT&CK.
 
 ---
 

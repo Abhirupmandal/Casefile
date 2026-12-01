@@ -110,8 +110,8 @@ CASEFILE orchestrates insurance claim intake, document extraction, evidence gath
   - *Residual Risk*: Low.
 
 - **T-D2**: **Endpoint Flooding / Resource Starvation**. Rapidly submitting claims or triggering compute-heavy replay simulations.
-  - *Mitigation*: Sliding-window rate limiter enforces per-principal and per-IP throttles (60 req/min for claims, 30 req/min for replay).
-  - *Residual Risk*: Medium (in-memory rate limiter is not distributed across multiple horizontal instances).
+  - *Mitigation*: Sliding-window rate limiter enforces per-principal and per-IP throttles (60 req/min for claims, 30 req/min for replay); a Redis-backed limiter (`RedisRateLimiter`) is available for shared quotas, and authentication-failure lockouts are shared across workers through `security.shared_state_backend`.
+  - *Residual Risk*: Medium while the default limiter is in-memory; the lockout and audit stream fall back to per-process state if Redis is unreachable (recorded as `security.state_degraded`).
 
 ### 5.6 Elevation of Privilege
 - **T-E1**: **Reviewer Self-Approval**. A claims reviewer submits a claim and approves it themselves.
@@ -126,5 +126,5 @@ CASEFILE orchestrates insurance claim intake, document extraction, evidence gath
 
 ## 6. Residual Risk Summary
 
-1. **Horizontal Distributed Rate Limiting**: The current sliding-window rate limiter is in-memory. In a multi-replica deployment, an external Redis-backed rate limiter is recommended for unified cluster quota enforcement.
+1. **Horizontal Distributed Rate Limiting**: The default sliding-window rate limiter is in-memory; `RedisRateLimiter` provides a shared implementation and should be selected for multi-replica deployments. Authentication-failure counters and the security audit stream already use shared Redis state (`security.shared_state_backend`), falling back to per-process state when Redis is unavailable.
 2. **Third-Party Dependency Vulnerabilities**: Known advisories in transitive packages (e.g., `aiohttp`, `black`, `pyjwt`) require ongoing maintenance and version pinning as upstream patches stabilize.

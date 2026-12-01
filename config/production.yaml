@@ -156,3 +156,6 @@ security:
   security_event_buffer_size: 4096
   # Set to a JSON-lines path to mirror the audit stream into a SIEM collector.
   security_event_log_path: null
+  # Share lockouts and the audit stream across workers through the redis block.
+  # "auto" uses Redis when it answers; "memory" is rejected in production.
+  shared_state_backend: redis

@@ -71,8 +71,10 @@ Lockouts return `429` with `Retry-After` and `WWW-Authenticate: Bearer`, so
 well-behaved clients back off instead of hammering. Set
 `enable_auth_throttle: false` only for load tests.
 
-The throttle is in-process. Behind multiple replicas, pair it with the Redis
-rate limiter (`api/rate_limit.py`) or move the counters into shared storage.
+Counters live in Redis when `shared_state_backend` is `auto` or `redis`, so a
+client locked out by one worker is locked out by all of them; see
+[§10](#10-shared-state-across-workers). With `memory`, or when Redis is
+unreachable, the throttle keeps its history in-process.
 
 ## 4. Security event stream
 
@@ -90,6 +92,10 @@ The buffer is bounded (`security_event_buffer_size`, default 512) so a flood
 cannot exhaust memory. To ship events to a collector, set
 `security_event_log_path` to a JSON-lines file and forward that file; a broken
 sink is swallowed rather than failing the request.
+
+Every event is written to the local buffer first and then mirrored into the
+shared Redis stream (see [§10](#10-shared-state-across-workers)), so a Redis
+outage loses nothing that happened in this process.
 
 ## 5. Cross-origin mutation guard
 
@@ -148,11 +154,59 @@ security:
   no_store_api_responses: true
   security_event_buffer_size: 4096
   security_event_log_path: null      # JSON-lines file for SIEM forwarding
+  shared_state_backend: redis        # auto | memory | redis
 ```
 
 `config/production.yaml` ships with these values set, plus HSTS enabled.
+`shared_state_backend: memory` is rejected by production validation.
 
-## 10. Verification
+## 10. Shared state across workers
+
+Running `uvicorn --workers N` (or several replicas) would otherwise give each
+process its own lockout counters and its own audit buffer, so an attacker could
+get N attempts per client and a lockout would only apply to whichever worker
+happened to answer. `shared_state_backend` moves both onto Redis, using the
+`redis:` block in the configuration:
+
+```yaml
+security:
+  shared_state_backend: auto     # auto | memory | redis
+redis:
+  host: ${REDIS_HOST:-redis}
+  port: 6379
+  db: 0
+  socket_timeout: 5
+```
+
+| Mode | Behaviour |
+|---|---|
+| `auto` (default) | Pings Redis at startup with a sub-second timeout; uses it when it answers, otherwise keeps state in-process and records `security.state_degraded` |
+| `redis` | Same as `auto`, but logs a warning when Redis is unreachable instead of silently degrading |
+| `memory` | Never contacts Redis; single-process only. Rejected in production |
+
+**Keys** (all under `casefile:security:`):
+
+- `auth:fail:<client>` — sorted set of failure timestamps inside the window
+- `auth:count:<client>` — lockout escalation counter
+- `auth:lock:<client>` — TTL key holding the active lockout
+- `events:stream` — capped list of redacted events (newest first)
+- `events:counts` — per-event-type totals
+
+**Atomicity and failure behaviour**: the throttle reads the sorted set and then
+writes in a short sequence, so under extreme concurrent guessing the count can be
+off by one request in either direction; the lockout still triggers on the next
+attempt. Any Redis error falls back to the in-process implementation for that
+call and is logged at debug level — losing shared state degrades protection, it
+does not reject traffic. `reset_security_state()` clears both the shared keys
+(prefix-scoped) and the local buffers, which is how the test suite isolates
+cases.
+
+**Verification**: `tests/security/test_shared_security_state.py` drives two
+worker instances over a fake Redis to prove the lockout and the event stream are
+shared, and drives a failing client to prove the fallback and the degraded-mode
+event.
+
+## 11. Verification
 
 ```bash
 poetry run pytest tests/security -v
@@ -164,3 +218,44 @@ The suite asserts the lockout path returns `429`, the cross-origin guard returns
 digest-only tokens authenticate, the event stream redacts denylisted fields and
 stays bounded, and the production config validator rejects wildcard hosts,
 missing host enforcement and missing HSTS.
+
+## 12. Operations tooling
+
+The controls are also exposed as commands, so they can be used during a review,
+a deploy or an incident rather than only read about:
+
+```bash
+casefile security posture                  # audit the loaded configuration
+casefile security posture --env production # audit a specific environment
+casefile security posture --strict         # treat warnings as failures (CI gate)
+casefile security posture --json-output    # machine-readable report
+
+casefile security digest --stdin           # sha256 digest to store instead of a token
+casefile security verify "$TOKEN" --digest sha256:...
+
+casefile security events --limit 50        # recent events + per-type totals
+casefile security events --json-output     # ship to a SIEM or a ticket
+```
+
+**`posture`** evaluates thirteen controls against a loaded `AppConfig`:
+development authentication, header identity, production credentials, the
+failure lockout, the request body limit, security headers, the CSP directives,
+HSTS, the Host allowlist, CORS, shared state, the audit sink, the cross-origin
+guard. Each result is `PASS`, `WARN` or `FAIL` with the observed value and a
+remediation hint. It reads configuration only — no network, no database, no
+secret values — and exits non-zero on any failure, so it can gate CI or a
+release pipeline. `--strict` turns warnings into failures too.
+
+**`digest`** refuses tokens shorter than 16 characters, because a token that
+weak does not need to be attacked. **`verify`** answers in constant time,
+accepting either a plaintext stored token or a `sha256:` digest, and exits `1`
+on a mismatch.
+
+**`events`** reads through the same backend selection as the API
+(`shared_state_backend`), so a multi-worker deployment shows the shared Redis
+stream and a local run shows the in-process buffer. It is read-only.
+
+The commands live in `src/casefile/secops/` (`posture.py`, `tokens.py`,
+`events.py`) and are covered by `tests/security/test_secops_tooling.py`
+(28 tests). They import only the security modules, so running them never
+constructs the API application, opens the database or probes Redis.

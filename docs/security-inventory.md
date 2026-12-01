@@ -117,7 +117,7 @@ This security inventory documents actual findings discovered during the comprehe
   - **Remediation**: Maintain automated secret scanning test in `tests/security/test_secrets.py`.
 
 ### 1.16 Advanced Hardening Controls (Phase 13)
-- **Current State**: The API boundary now carries a second, independent layer of controls beyond the Phase 8 fixes in this document. Full description and operations guidance in [`docs/advanced-security.md`](advanced-security.md).
+- **Current State**: The API boundary now carries a second, independent layer of controls beyond the Phase 8 fixes in this document. Operations guidance is in [`advanced-security.md`](advanced-security.md); the concept and framework mapping is in [`cybersecurity-concepts.md`](cybersecurity-concepts.md).
 - **Controls implemented**:
   - **Digest-only credentials**: production bearer tokens may be stored as `sha256:<hex>` and are verified with `hmac.compare_digest`; lookups scan every configured entry so no early exit exposes a timing oracle (`src/casefile/api/security.py`).
   - **Progressive auth lockout**: failed authentications are counted per salted client fingerprint; past `auth_failure_threshold` the client receives `429` with `Retry-After`, doubling up to a cap, cleared on success (`AuthFailureThrottle`).
@@ -127,7 +127,8 @@ This security inventory documents actual findings discovered during the comprehe
   - **Host allowlist**: `TrustedHostMiddleware` wired from `security.allowed_hosts`, required (without wildcards) by production validation.
   - **Response hardening**: strict CSP with `object-src`/`base-uri`/`frame-ancestors`/`form-action`, COOP, CORP, `X-Permitted-Cross-Domain-Policies`, `Cache-Control: no-store, private` on `/api/`, and `Server`/`X-Powered-By` stripped.
   - **Fail-closed production checks**: `validate_production` requires HSTS, host enforcement and no wildcard hosts, and rejects development header identity.
-- **Residual risks**: the throttle and event buffer are process-local, so a multi-replica deployment needs shared counters (Redis) and a forwarded audit sink; both are documented operating steps rather than code defaults.
+- **Multi-worker state**: auth-failure counters and the audit stream live in Redis (`security.shared_state_backend`, default `auto`) so lockouts and events hold across workers; the in-memory implementations remain the fallback when Redis is unreachable, and production refuses `memory`-only state.
+- **Residual risks**: if Redis is unavailable the controls degrade to per-process state (the API stays up and records `security.state_degraded`), and the shared audit stream is capped at `security_event_buffer_size` rather than keeping unlimited history — forward `security_event_log_path` to a collector for retention.
 - **Verification**: `tests/security/test_advanced_hardening.py` (25 tests) plus the existing security suite.
 
 ---

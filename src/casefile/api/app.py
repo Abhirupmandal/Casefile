@@ -211,30 +211,29 @@ def create_app(
             DevAuthProvider(allow_header_identity=app_config.security.allow_dev_header_auth)
         )
 
-    # Security state: bounded audit stream + progressive auth-failure lockout.
+    # Security state: bounded audit stream + progressive auth-failure lockout,
+    # shared through Redis when it is reachable and kept per-process otherwise.
     from casefile.api.security import (
-        AuthFailureThrottle,
-        SecurityEventLog,
+        build_security_state,
         set_auth_failure_throttle,
         set_security_event_log,
     )
 
-    set_security_event_log(
-        SecurityEventLog(
-            capacity=app_config.security.security_event_buffer_size,
-            sink_path=app_config.security.security_event_log_path,
-        )
+    security_events, auth_throttle = build_security_state(
+        backend=app_config.security.shared_state_backend,
+        redis_host=app_config.redis.host,
+        redis_port=app_config.redis.port,
+        redis_db=app_config.redis.db,
+        redis_socket_timeout=min(float(app_config.redis.socket_timeout), 1.0),
+        capacity=app_config.security.security_event_buffer_size,
+        sink_path=app_config.security.security_event_log_path,
+        throttle_threshold=app_config.security.auth_failure_threshold,
+        throttle_window_seconds=app_config.security.auth_failure_window_seconds,
+        throttle_cap_seconds=app_config.security.auth_failure_lockout_cap_seconds,
+        enable_throttle=app_config.security.enable_auth_throttle,
     )
-    if app_config.security.enable_auth_throttle:
-        set_auth_failure_throttle(
-            AuthFailureThrottle(
-                threshold=app_config.security.auth_failure_threshold,
-                window_seconds=app_config.security.auth_failure_window_seconds,
-                cap_seconds=app_config.security.auth_failure_lockout_cap_seconds,
-            )
-        )
-    else:
-        set_auth_failure_throttle(None)
+    set_security_event_log(security_events)
+    set_auth_failure_throttle(auth_throttle)
 
     # Observability & Tracing Middleware (inner)
     app.add_middleware(ObservabilityMiddleware)
