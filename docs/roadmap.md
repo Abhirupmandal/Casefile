@@ -958,4 +958,4 @@ CASEFILE follows a structured 12-phase roadmap from architecture design to produ
 
 - Architecture documents: `/docs/*.md`
 - Architecture Decision Records: `/docs/adr/ADR-*.md`
-- Phase 0 Completion Report: `/docs/phase-0-completion.md` (to be created)
+- Phase completion reports: archived in `/docs/phase-completion-archive/`
