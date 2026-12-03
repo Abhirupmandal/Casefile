@@ -18,6 +18,7 @@ env:
   PYTHON_VERSION: "3.11"
   CASEFILE_ENV: "test"
   POETRY_VERSION: "2.4.3"
+  NODE_VERSION: "20"
 
 jobs:
   quality:
@@ -364,3 +365,31 @@ jobs:
             cov/integration/.coverage.integration \
             cov/security/.coverage.security
           poetry run coverage report --precision=2
+
+  frontend:
+    name: "Frontend (Operations Console)"
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    needs: quality
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Set up Node ${{ env.NODE_VERSION }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+
+      - name: Install dependencies
+        working-directory: ui
+        run: npm ci
+
+      - name: Run tests
+        working-directory: ui
+        run: npm test
+
+      - name: Build
+        working-directory: ui
+        run: npm run build
