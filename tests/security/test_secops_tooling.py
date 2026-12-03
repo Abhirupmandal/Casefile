@@ -18,7 +18,7 @@ from click.testing import CliRunner
 
 from casefile.api.security import SecurityEventLog, digest_token
 from casefile.cli import main
-from casefile.config import ApiSecurityConfig, AppConfig, ProductionTokenConfig
+from casefile.config import ApiSecurityConfig, AppConfig, ProductionTokenConfig, load_config
 from casefile.secops.events import collect_security_events
 from casefile.secops.posture import CheckStatus, evaluate_posture
 from casefile.secops.tokens import digest_credential, verify_credential
@@ -215,6 +215,77 @@ def test_cli_posture_fails_on_insecure_config_file(tmp_path: Path) -> None:
     assert result.exit_code == 1
     assert "Header-based identity" in result.output
     assert "FAIL" in result.output
+
+
+def test_cli_posture_audits_insecure_production_config(tmp_path: Path) -> None:
+    """Fail-closed validation rejects the config, but the audit still lists every check."""
+    config_file = tmp_path / "insecure-production.yaml"
+    config_file.write_text(
+        "security:\n"
+        '  allowed_hosts: ["*"]\n'
+        "  enforce_allowed_hosts: false\n"
+        "  strict_transport_security: false\n"
+        "  shared_state_backend: memory\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="Insecure configuration"):
+        load_config(env="production", config_file=config_file)
+
+    result = CliRunner().invoke(
+        main,
+        ["security", "posture", "--env", "production", "--config", str(config_file)],
+    )
+    assert result.exit_code == 1
+    assert "configuration rejected" not in result.output
+    assert "Security posture: production environment" in result.output
+    for title in (
+        "Production credentials",
+        "HTTP Strict Transport Security",
+        "Host allowlist",
+        "Shared security state",
+    ):
+        assert f"[FAIL] {title}:" in result.output
+
+    report = evaluate_posture(
+        load_config(env="production", config_file=config_file, validate=False)
+    )
+    check_lines = [line for line in result.output.splitlines() if line.startswith("[")]
+    assert len(check_lines) == len(report.checks)
+    assert sum(line.startswith("[FAIL]") for line in check_lines) == len(report.failures)
+
+
+def test_cli_posture_emits_json_for_insecure_production_config(tmp_path: Path) -> None:
+    """--json-output reports per-check findings instead of rejecting the config."""
+    config_file = tmp_path / "insecure-production-json.yaml"
+    config_file.write_text(
+        "security:\n"
+        '  allowed_hosts: ["*"]\n'
+        "  enforce_allowed_hosts: false\n"
+        "  strict_transport_security: false\n"
+        "  shared_state_backend: memory\n",
+        encoding="utf-8",
+    )
+    result = CliRunner().invoke(
+        main,
+        [
+            "security",
+            "posture",
+            "--env",
+            "production",
+            "--config",
+            str(config_file),
+            "--json-output",
+        ],
+    )
+    assert result.exit_code == 1
+    assert "configuration rejected" not in result.output
+    payload = json.loads(result.output)
+    assert payload["environment"] == "production"
+    assert payload["ok"] is False
+    failed = [check["key"] for check in payload["checks"] if check["status"] == "FAIL"]
+    assert {"host_allowlist", "hsts", "shared_state", "production_tokens"} <= set(failed)
+    assert payload["failures"] == failed
+    assert all(check["detail"] for check in payload["checks"])
 
 
 def test_cli_posture_emits_json() -> None:
