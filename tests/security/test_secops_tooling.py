@@ -52,6 +52,20 @@ def _status_for(config: AppConfig, key: str) -> CheckStatus:
     raise AssertionError(f"no posture check named {key!r}")
 
 
+def _write_insecure_production_config(tmp_path: Path, name: str) -> Path:
+    """Write a production config that fail-closed validation rejects."""
+    config_file = tmp_path / name
+    config_file.write_text(
+        "security:\n"
+        '  allowed_hosts: ["*"]\n'
+        "  enforce_allowed_hosts: false\n"
+        "  strict_transport_security: false\n"
+        "  shared_state_backend: memory\n",
+        encoding="utf-8",
+    )
+    return config_file
+
+
 # ---------------------------------------------------------------------------
 # Posture audit
 # ---------------------------------------------------------------------------
@@ -219,15 +233,7 @@ def test_cli_posture_fails_on_insecure_config_file(tmp_path: Path) -> None:
 
 def test_cli_posture_audits_insecure_production_config(tmp_path: Path) -> None:
     """Fail-closed validation rejects the config, but the audit still lists every check."""
-    config_file = tmp_path / "insecure-production.yaml"
-    config_file.write_text(
-        "security:\n"
-        '  allowed_hosts: ["*"]\n'
-        "  enforce_allowed_hosts: false\n"
-        "  strict_transport_security: false\n"
-        "  shared_state_backend: memory\n",
-        encoding="utf-8",
-    )
+    config_file = _write_insecure_production_config(tmp_path, "insecure-production.yaml")
     with pytest.raises(ValueError, match="Insecure configuration"):
         load_config(env="production", config_file=config_file)
 
@@ -256,15 +262,7 @@ def test_cli_posture_audits_insecure_production_config(tmp_path: Path) -> None:
 
 def test_cli_posture_emits_json_for_insecure_production_config(tmp_path: Path) -> None:
     """--json-output reports per-check findings instead of rejecting the config."""
-    config_file = tmp_path / "insecure-production-json.yaml"
-    config_file.write_text(
-        "security:\n"
-        '  allowed_hosts: ["*"]\n'
-        "  enforce_allowed_hosts: false\n"
-        "  strict_transport_security: false\n"
-        "  shared_state_backend: memory\n",
-        encoding="utf-8",
-    )
+    config_file = _write_insecure_production_config(tmp_path, "insecure-production-json.yaml")
     result = CliRunner().invoke(
         main,
         [
