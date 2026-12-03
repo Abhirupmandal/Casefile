@@ -6,7 +6,7 @@
 
 [![CI](https://github.com/Abhirupmandal/Casefile/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Abhirupmandal/Casefile/actions/workflows/ci.yml)
 [![Coverage: 90%](https://img.shields.io/badge/coverage-90%25-brightgreen.svg)](#quality-gates)
-[![Tests: 1,230](https://img.shields.io/badge/tests-1%2C230-brightgreen.svg)](#quality-gates)
+[![Tests: 948](https://img.shields.io/badge/tests-948-brightgreen.svg)](#quality-gates)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/downloads/)
 [![Types: mypy strict](https://img.shields.io/badge/types-mypy%20strict-informational.svg)](pyproject.toml)
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
@@ -383,7 +383,7 @@ sequenceDiagram
 | **Surface** | 14 routers / 45 route handlers under `/api/v1`, plus `/health`, `/ready`, `/console` |
 | **Budgets** | 7 dimensions: input/output/total tokens, cost, steps, wall clock, rework |
 | **Evaluation** | 30-case dataset + G01–G15 golden scenarios, checkpoint replay |
-| **Tests** | 946 across unit, integration, security and evaluation suites; 90% line coverage |
+| **Tests** | 948 across unit, integration, security and evaluation suites; 90% line coverage |
 
 ---
 
@@ -604,9 +604,9 @@ Measured on the current `main` (Python 3.11, deterministic provider):
 |---|---|---|
 | Unit (`-m unit`) | 621 | 621 passed, 415 deselected |
 | Integration | 141 | 139 passed, 2 skipped |
-| Security | 160 | 160 passed |
+| Security | 162 | 162 passed |
 | Evaluation | 24 | 24 passed |
-| **All suites** | **946** | **944 passed, 2 skipped** |
+| **All suites** | **948** | **946 passed, 2 skipped** |
 | Line coverage | 14,119 statements | **90%** (1,470 missed) |
 
 Local notes:
