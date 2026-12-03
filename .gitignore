@@ -65,6 +65,10 @@ yarn-debug.log*
 yarn-error.log*
 ui/dist/
 
+# Stray npm installs at the repository root: the frontend manifest lives in ui/
+/package.json
+/package-lock.json
+
 # Linting & Formatting
 .ruff_cache/
 
