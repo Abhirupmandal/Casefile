@@ -471,6 +471,90 @@ Output format: JSON matching ReviewResult schema
 
 ---
 
+## 5. Translator Agent
+
+### Responsibility
+
+The Translator **normalizes multilingual claim text for the pipeline**:
+- Detect the source language of untrusted claim text
+- Translate it into the target language (English by default)
+- Preserve policy IDs, amounts, dates, names and document structure
+- Stamp SHA-256 provenance for both the source and the translated text
+
+**The Translator does NOT extract, investigate, score, or decide anything.**
+
+### Contract
+
+**Input**: `TranslationAgentRequest`
+
+```python
+class TranslationAgentRequest(BaseModel):
+    workflow_id: UUID
+    text: str
+    source_language: str | None = None  # None or "auto" to detect
+    target_language: str = "en"
+```
+
+**Output**: `TranslationAgentResult`
+
+```python
+class TranslationAgentResult(BaseModel):
+    workflow_id: UUID
+    source_language: str
+    target_language: str
+    translated_text: str
+    was_translated: bool
+    original_content_hash: str    # the translation service's dual-hash evidence
+    translated_content_hash: str  # computed by the service, never by a model
+    schema_version: str = "1.0.0"
+```
+
+### Behavior
+
+1. **Validate**: reject empty text and unsupported source/target languages before
+   touching a translation client.
+2. **Translate**: delegate to `TranslationService` (`src/casefile/translation/`)
+   — the one translation path in the codebase — which detects the language,
+   normalizes the text and caches the result.
+3. **Stamp provenance**: the service computes independent SHA-256 digests for
+   the original and translated content; the agent copies them into the typed
+   contract and the execution record.
+4. **Fail typed**: the translation taxonomy (`TIMEOUT`, `PROVIDER_UNAVAILABLE`,
+   `AMBIGUOUS_LANGUAGE`, `UNSUPPORTED_LANGUAGE`, `EMPTY_CONTENT`) maps onto
+   `AgentError` codes instead of inventing a second vocabulary.
+
+### Where it runs
+
+The API runs the Translator once per non-English claim at intake
+(`ApiService.submit_claim`; batch intake submits each claim through the same
+method), before the workflow opens. The translated description is what the
+pipeline sees, the claim row keeps the original wording, and the execution
+record is persisted with `operation="translation"` (zero model tokens). English
+claims skip the agent entirely; a translator failure is recorded and the claim
+proceeds on its original text, since the extractor's document path goes through
+the same translation service and will fail closed on its own if it cannot
+normalize the evidence.
+
+### Tools
+
+**None** - the Translator reads only the text it is handed.
+
+### Translation provider
+
+- **Provider**: any `TranslationServiceClientProtocol` implementation (the
+  deterministic fake in tests; a hosted translation API in production)
+- **Model call**: none — no prompt, no tokens, no hallucinated text
+- **Rationale**: translation is a fidelity task; the service already produces
+  dual-hash provenance, typed failures and caching, so the agent reuses it
+  instead of a second, non-deterministic implementation
+
+### Budget Allocation
+
+- **Tokens**: none (no model call); a hosted translation client bills per
+  character through its own account, not the agent budget
+
+---
+
 ## Agent Comparison
 
 | Agent | Responsibility | Tools | Decision-Making | Temperature |
@@ -479,6 +563,7 @@ Output format: JSON matching ReviewResult schema
 | Extractor | Parse documents | document_retrieval | No | 0.0 |
 | Investigator | Gather evidence | 6 tools | No | 0.3 |
 | Reviewer | Evaluate evidence | 4 tools | Yes (recommend) | 0.0 |
+| Translator | Normalize language | None | No | n/a (deterministic) |
 
 ---
 
@@ -543,6 +628,7 @@ investigation_result, _ = investigator.run(investigation_request, ctx)
 | Extractor | ❌ | ❌ | ❌ | ❌ | ✅ | ❌ |
 | Investigator | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Reviewer | ✅ | ❌ | ✅ | ❌ | ✅ | ✅ |
+| Translator | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 
 > **Phase 5 update**: Extractor gains `document_retrieval`; Reviewer gains
 > `evidence_lookup`, `policy_lookup`, `repair_cost_lookup` (see

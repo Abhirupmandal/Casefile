@@ -23,6 +23,7 @@ from casefile.agents.prompts import (
 )
 from casefile.agents.providers import LLMProvider
 from casefile.agents.results import AgentError, AgentErrorCategory
+from casefile.agents.translator import agent_error_for
 from casefile.models.contracts import (
     SUPPORTED_LANGUAGE_CODES,
     ExtractionRequest,
@@ -31,6 +32,10 @@ from casefile.models.contracts import (
 from casefile.models.domain import AgentType
 from casefile.tools.document import DocumentRetrievalOutput
 from casefile.tools.registry import ToolRegistry
+from casefile.translation.contracts import TranslatedDocument
+from casefile.translation.errors import TranslationError
+from casefile.translation.protocols import TranslationServiceClientProtocol
+from casefile.translation.service import TranslationService
 from casefile.workflow.hooks import EventSink
 
 
@@ -50,7 +55,7 @@ class ExtractorAgent(BaseAgent[ExtractionRequest, ExtractionResult]):
         sink: EventSink | None = None,
         prompt: PromptTemplate | None = None,
         retry_guard: Callable[[int], bool] | None = None,
-        translation_client: Any = None,
+        translation_client: TranslationServiceClientProtocol | None = None,
     ) -> None:
         super().__init__(
             provider,
@@ -60,7 +65,9 @@ class ExtractorAgent(BaseAgent[ExtractionRequest, ExtractionResult]):
             sink=sink,
             retry_guard=retry_guard,
         )
-        self._translation_client = translation_client
+        self._translation_service = (
+            TranslationService(translation_client) if translation_client is not None else None
+        )
 
     def validate_input(self, payload: ExtractionRequest, ctx: AgentContext) -> None:
         """Reject empty document lists and unsupported languages; typed fields already validated."""
@@ -101,61 +108,19 @@ class ExtractorAgent(BaseAgent[ExtractionRequest, ExtractionResult]):
         raw_documents = {f"document-{i}": ref for i, ref in enumerate(claim_input.documents)}
         quarantined_docs = dict(raw_documents)
 
-        if self._translation_client is not None:
-            from casefile.translation.contracts import TranslationRequest, TranslationStatus
-
+        if self._translation_service is not None:
             translated_docs = {}
             for doc_key, doc_text in raw_documents.items():
-                det = self._translation_client.detect_language(doc_text)
-                if det.is_ambiguous:
-                    raise AgentFailedError(
-                        AgentError(
-                            category=AgentErrorCategory.INVALID_INPUT,
-                            code="AMBIGUOUS_LANGUAGE",
-                            message=f"Ambiguous language detected in {doc_key!r}",
-                            retryable=False,
-                        )
-                    )
-                if not det.is_supported:
-                    raise AgentFailedError(
-                        AgentError(
-                            category=AgentErrorCategory.INVALID_INPUT,
-                            code="UNSUPPORTED_LANGUAGE",
-                            message=f"Unsupported language {det.detected_language!r} in {doc_key!r}",
-                            retryable=False,
-                        )
-                    )
-
-                effective_src = (
-                    det.detected_language if det.detected_language != "en" else base_lang
-                )
-                if effective_src != "en":
-                    res = self._translation_client.translate(
-                        TranslationRequest(
-                            text=doc_text,
-                            source_language=effective_src,
-                            target_language="en",
-                        )
-                    )
-                    if (
-                        res.status != TranslationStatus.SUCCESS
-                        and res.status != TranslationStatus.SKIPPED
-                    ):
-                        raise AgentFailedError(
-                            AgentError(
-                                category=AgentErrorCategory.INVALID_INPUT,
-                                code="TRANSLATION_FAILED",
-                                message=f"Translation failed for {doc_key}: {res.error_message or res.failure_reason}",
-                                retryable=False,
-                            )
-                        )
-                    translated_docs[doc_key] = res.translated_text
+                document = self._translate_document(doc_key, doc_text)
+                translated_docs[doc_key] = document.translated_content
+                if document.was_translated:
                     was_translated = True
-                    source_lang = effective_src
-                    if res.metadata:
-                        trans_provenance[doc_key] = res.metadata.model_dump()
-                else:
-                    translated_docs[doc_key] = doc_text
+                    source_lang = document.original_language
+                    trans_provenance[doc_key] = {
+                        **document.metadata,
+                        "original_content_hash": document.original_content_hash,
+                        "translated_content_hash": document.translated_content_hash,
+                    }
             quarantined_docs = translated_docs
         elif base_lang != "en":
             raise AgentFailedError(
@@ -178,6 +143,16 @@ class ExtractorAgent(BaseAgent[ExtractionRequest, ExtractionResult]):
             untrusted=quarantined_docs,
         )
         return rendered, render_meta
+
+    def _translate_document(self, doc_key: str, doc_text: str) -> TranslatedDocument:
+        """Translate one document through the shared translation service."""
+        assert self._translation_service is not None
+        try:
+            return self._translation_service.translate_document(
+                document_ref=doc_key, content=doc_text, target_language="en"
+            )
+        except TranslationError as exc:
+            raise AgentFailedError(agent_error_for(exc)) from exc
 
     def fetch_documents(
         self,

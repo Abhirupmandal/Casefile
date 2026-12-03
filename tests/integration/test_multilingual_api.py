@@ -71,7 +71,9 @@ def test_api_service_spanish_claim_with_injected_client(
     # Verify translation occurred
     assert trans_client.call_count >= 1
     assert trans_client.last_request is not None
-    assert trans_client.last_request.source_language == "es"
+    # The document path goes through the same service; detection picks the language.
+    assert trans_client.last_request.document_ref == "document-0"
+    assert trans_client.last_request.target_language == "en"
 
     # Verify audit events and workflow state in database
     with svc._uow() as uow:
@@ -250,3 +252,61 @@ def test_api_service_no_pii_in_audit_logs(
             ev_str = f"{ev.summary} {ev.action} {ev.attributes}"
             assert "Informe confidencial que no debe aparecer en logs." not in ev_str
             assert "Descripción altamente confidencial con PII" not in ev_str
+
+
+def test_translator_agent_normalizes_non_english_intake(
+    api_service_factory: Callable[..., ApiService],
+) -> None:
+    """The Translator agent runs at intake and its output feeds the extractor."""
+    svc: ApiService = api_service_factory(FakeTranslationServiceClient())
+
+    req = ClaimSubmissionRequest(
+        policy_id="POL-ES-1101",
+        claimant_name="Mateo Silva",
+        incident_date="2026-05-15",
+        claim_amount=Decimal("1800.00"),
+        description="Choque en intersección con daño frontal",
+        documents=["Informe de accidente: Choque con daño en el parachoques delantero."],
+        language="es",
+    )
+
+    resp = svc.submit_claim(req)
+    assert resp.current_state == WorkflowState.HUMAN_APPROVAL.value
+
+    with svc._uow() as uow:
+        executions = uow.agent_executions.list_for_run(UUID(resp.workflow_run_id))
+    translations = [e for e in executions if e.agent == "TRANSLATOR"]
+    assert len(translations) == 1, "the translator agent did not run at intake"
+    assert translations[0].status == "SUCCESS"
+    assert translations[0].operation == "translation"
+    assert translations[0].provider_name == "fake_translation_service"
+
+    latest_cp = svc.checkpoint_repo.get_latest(UUID(resp.workflow_run_id))
+    assert latest_cp is not None
+    extractor_rec = next(a for a in latest_cp.recorded_agents if a.agent == AgentType.EXTRACTOR)
+    extraction = json.loads(extractor_rec.output_json)
+    assert extraction["incident_description"].startswith("[TRANSLATED from ES to EN]")
+
+
+def test_translator_agent_skipped_for_english_intake(
+    api_service_factory: Callable[..., ApiService],
+) -> None:
+    """An English claim never pays for a translation step."""
+    svc: ApiService = api_service_factory(FakeTranslationServiceClient())
+
+    req = ClaimSubmissionRequest(
+        policy_id="POL-EN-1201",
+        claimant_name="John Doe",
+        incident_date="2026-04-01",
+        claim_amount=Decimal("1200.00"),
+        description="Fender bender in parking lot",
+        documents=["Police report: Minor bumper damage."],
+        language="en",
+    )
+
+    resp = svc.submit_claim(req)
+    assert resp.current_state == WorkflowState.HUMAN_APPROVAL.value
+
+    with svc._uow() as uow:
+        executions = uow.agent_executions.list_for_run(UUID(resp.workflow_run_id))
+    assert [e for e in executions if e.agent == "TRANSLATOR"] == []

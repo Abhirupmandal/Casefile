@@ -18,6 +18,7 @@ errors. Default set via `create_default_registry()`.
 | Agent | Tools |
 |---|---|
 | Supervisor | none |
+| Translator | none |
 | Extractor | `document_retrieval` |
 | Investigator | `document_retrieval`, `evidence_lookup`, `claim_history_lookup`, `policy_lookup`, `repair_cost_lookup`, `fraud_signal_lookup` |
 | Reviewer | `document_retrieval`, `evidence_lookup`, `policy_lookup`, `repair_cost_lookup` |

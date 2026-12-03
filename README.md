@@ -5,19 +5,28 @@
 **Multi-agent insurance claim adjudication where every decision is budgeted, checkpointed and replayable.**
 
 [![CI](https://github.com/Abhirupmandal/Casefile/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Abhirupmandal/Casefile/actions/workflows/ci.yml)
-[![Coverage: 90%](https://img.shields.io/badge/coverage-90%25-brightgreen.svg)](#quality-gates)
-[![Tests: 948](https://img.shields.io/badge/tests-948-brightgreen.svg)](#quality-gates)
+[![Coverage: 90%](https://img.shields.io/badge/coverage-90%25-brightgreen.svg)](#quality-gates-)
+[![Tests: 958](https://img.shields.io/badge/tests-958-brightgreen.svg)](#quality-gates-)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/downloads/)
 [![Types: mypy strict](https://img.shields.io/badge/types-mypy%20strict-informational.svg)](pyproject.toml)
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
+[![Stars](https://img.shields.io/github/stars/Abhirupmandal/Casefile?style=flat-square&logo=github&label=stars)](https://github.com/Abhirupmandal/Casefile/stargazers)
+[![Last commit](https://img.shields.io/github/last-commit/Abhirupmandal/Casefile?style=flat-square&label=last%20commit)](https://github.com/Abhirupmandal/Casefile/commits/main)
+[![Pull requests](https://img.shields.io/github/issues-pr/Abhirupmandal/Casefile?style=flat-square&label=PRs)](https://github.com/Abhirupmandal/Casefile/pulls)
 
-[What it does](#what-it-does) ·
-[Screens](#the-operations-console) ·
-[High-level design](#high-level-design-hld) ·
-[User workflow](#user-workflow) ·
-[Quick start](#quick-start) ·
-[API](#http-api) ·
-[Gates](#quality-gates)
+<br/>
+
+**14 states** · **8 terminal** · **7 budget dimensions** · **6 typed tools** · **45 routes** · **958 tests** · **90% coverage**
+
+<br/>
+
+[![Overview](https://img.shields.io/badge/OVERVIEW-1f2937?style=for-the-badge)](#what-it-does-)
+[![Screens](https://img.shields.io/badge/SCREENS-1f2937?style=for-the-badge)](#the-operations-console-)
+[![Design](https://img.shields.io/badge/DESIGN-1f2937?style=for-the-badge)](#high-level-design-hld-)
+[![Workflow](https://img.shields.io/badge/WORKFLOW-1f2937?style=for-the-badge)](#user-workflow-)
+[![Quick%20start](https://img.shields.io/badge/QUICK%20START-1f2937?style=for-the-badge)](#quick-start-)
+[![API](https://img.shields.io/badge/API-1f2937?style=for-the-badge)](#http-api-)
+[![Gates](https://img.shields.io/badge/GATES-1f2937?style=for-the-badge)](#quality-gates-)
 
 </div>
 
@@ -34,21 +43,21 @@ It is built for the part of insurance automation that gets audited: not "can a
 model produce a recommendation", but "can you prove what happened, bound what it
 cost, and show that a human — not the model — signed the decision".
 
-## What it does
+## What it does 🧭
 
-| Capability | Behaviour |
-|---|---|
-| **Claim intake** | Single claim or catastrophe batch intake, with per-claim workflow runs |
-| **Evidence gathering** | Six read-only tools behind one typed registry: authorization, caching, rate limits, provenance |
-| **Adjudication** | Supervisor–worker agents produce a recommendation; rework loops carry written feedback |
-| **Human gate** | Every recommendation queues for an adjuster; only authorized roles can decide |
-| **Counter-offers** | Explicit negotiation objects (open → respond → settle / withdraw) rather than free-text replies |
-| **Replay** | Checkpoint-derived re-execution that reports divergence, with side effects disabled |
-| **Evaluation** | Scripted scenario harness + golden suite that fails the build when a decision drifts |
-| **Active learning** | Adjuster feedback captured, PII-sanitised, and exportable as training exemplars |
-| **Operations console** | React console for workflows, approvals, replay, evaluations and health |
+| | Capability | Behaviour |
+|---|---|---|
+| 🧾 | **Claim intake** | Single claim or catastrophe batch intake, with per-claim workflow runs |
+| 🔍 | **Evidence gathering** | Six read-only tools behind one typed registry: authorization, caching, rate limits, provenance |
+| ⚖️ | **Adjudication** | Supervisor–worker agents produce a recommendation; rework loops carry written feedback |
+| 🖋️ | **Human gate** | Every recommendation queues for an adjuster; only authorized roles can decide |
+| 🤝 | **Counter-offers** | Explicit negotiation objects (open → respond → settle / withdraw) rather than free-text replies |
+| ⏪ | **Replay** | Checkpoint-derived re-execution that reports divergence, with side effects disabled |
+| 🧪 | **Evaluation** | Scripted scenario harness + golden suite that fails the build when a decision drifts |
+| 🎓 | **Active learning** | Adjuster feedback captured, PII-sanitised, and exportable as training exemplars |
+| 🖥️ | **Operations console** | React console for workflows, approvals, replay, evaluations and health |
 
-## The Operations Console
+## The Operations Console 🖥️
 
 The console is served from the same process as the API (`/console`) and speaks
 only to the public REST surface — it holds no privileged side channel.
@@ -109,7 +118,7 @@ claims sitting in `HUMAN_APPROVAL`).
 
 ---
 
-## Program flow
+## Program flow 🔄
 
 How the program moves one claim from intake to a closed decision, at the level
 of modules rather than roles:
@@ -158,11 +167,11 @@ flowchart LR
    same machinery over scripted scenarios and fails CI on drift.
 
 The CLI (`casefile run`, `casefile serve`, `casefile evaluate`) drives this same
-pipeline without the console; see [CLI](#cli) below.
+pipeline without the console; see [CLI](#cli-) below.
 
 ---
 
-## High-level design (HLD)
+## High-level design (HLD) 🏗️
 
 ### System context
 
@@ -289,7 +298,7 @@ evaluation strategy (010), SQLite local persistence (011).
 
 ---
 
-## User workflow
+## User workflow 🧑‍💼
 
 ### Roles
 
@@ -373,21 +382,21 @@ sequenceDiagram
 
 ---
 
-## At a glance
+## At a glance 📌
 
-| | |
-|---|---|
-| **Agents** | Supervisor + Extractor, Investigator, Reviewer (supervisor–worker) |
-| **State machine** | 14 states, 8 of them terminal, with termination guarantees |
-| **Tools** | 6 read-only tools behind one typed registry (authorization, cache, rate limits, provenance) |
-| **Surface** | 14 routers / 45 route handlers under `/api/v1`, plus `/health`, `/ready`, `/console` |
-| **Budgets** | 7 dimensions: input/output/total tokens, cost, steps, wall clock, rework |
-| **Evaluation** | 30-case dataset + G01–G15 golden scenarios, checkpoint replay |
-| **Tests** | 948 across unit, integration, security and evaluation suites; 90% line coverage |
+| | | |
+|---|---|---|
+| 🤖 | **Agents** | Supervisor + Extractor, Investigator, Reviewer, Translator, plus fraud and compliance advisors |
+| 🔁 | **State machine** | 14 states, 8 of them terminal, with termination guarantees |
+| 🧰 | **Tools** | 6 read-only tools behind one typed registry (authorization, cache, rate limits, provenance) |
+| 🌐 | **Surface** | 14 routers / 45 route handlers under `/api/v1`, plus `/health`, `/ready`, `/console` |
+| 💸 | **Budgets** | 7 dimensions: input/output/total tokens, cost, steps, wall clock, rework |
+| 🧪 | **Evaluation** | 30-case dataset + G01–G15 golden scenarios, checkpoint replay |
+| ✅ | **Tests** | 958 across unit, integration, security and evaluation suites; 90% line coverage |
 
 ---
 
-## Quick start
+## Quick start 🚀
 
 **Prerequisites**: Python 3.11+, Poetry 2.4+, Node 20+ (only for the console dev server), Docker (optional, for Redis and Jaeger).
 
@@ -434,7 +443,7 @@ Production auth is selected by environment ([`docs/authentication.md`](docs/auth
 
 ---
 
-## CLI
+## CLI ⌨️
 
 | Command | Purpose |
 |---|---|
@@ -448,7 +457,7 @@ Production auth is selected by environment ([`docs/authentication.md`](docs/auth
 
 ---
 
-## HTTP API
+## HTTP API 🔌
 
 Routers are mounted under `/api/v1`; the OpenAPI document is served at
 `/openapi.json` and explored interactively at `/docs`. Swagger UI is vendored
@@ -500,7 +509,7 @@ so an operator can trace a failure from the console to the server logs.
 
 ---
 
-## Python API
+## Python API 🐍
 
 ```python
 from decimal import Decimal
@@ -535,7 +544,7 @@ contracts, prompts and the per-agent authorization matrix.
 
 ---
 
-## Budget enforcement
+## Budget enforcement 💸
 
 Pre-flight checks reject an agent invocation *before* it can overshoot, and
 exhaustion is a terminal state rather than an exception.
@@ -554,7 +563,7 @@ See [`docs/budget-control.md`](docs/budget-control.md).
 
 ---
 
-## Evaluation
+## Evaluation 🧪
 
 ```bash
 poetry run casefile evaluate            # 30-case dataset → JSON + Markdown reports
@@ -585,7 +594,7 @@ measured against a labelled adjudication corpus. See
 
 ---
 
-## Quality gates
+## Quality gates ✅
 
 Every gate below runs in CI (`.github/workflows/ci.yml`) on `main`:
 
@@ -602,11 +611,11 @@ Measured on the current `main` (Python 3.11, deterministic provider):
 
 | Suite | Collected | Result |
 |---|---|---|
-| Unit (`-m unit`) | 621 | 621 passed, 415 deselected |
-| Integration | 141 | 139 passed, 2 skipped |
+| Unit (`-m unit`) | 629 | 629 passed, 415 deselected |
+| Integration | 143 | 141 passed, 2 skipped |
 | Security | 162 | 162 passed |
 | Evaluation | 24 | 24 passed |
-| **All suites** | **948** | **946 passed, 2 skipped** |
+| **All suites** | **958** | **956 passed, 2 skipped** |
 | Line coverage | 14,119 statements | **90%** (1,470 missed) |
 
 Local notes:
@@ -623,7 +632,7 @@ Local notes:
 
 ---
 
-## Security model
+## Security model 🔒
 
 - **Agent-to-tool authorization** is enforced twice: each agent's `allowed_tools`,
   then `ToolRegistry` before execution ([`docs/tools.md`](docs/tools.md)).
@@ -675,11 +684,21 @@ selects, including the shared Redis stream in a multi-worker deployment.
 
 ---
 
-## Not another LLM wrapper
+## Not another LLM wrapper 🧠
 
 Giving a model a tool loop is easy. Making the loop safe to run in an insurance
-process takes structure. Each risk below is handled by a specific mechanism, and
-each mechanism is covered by tests and by the evaluation harness.
+process takes structure. The first table is the short version; the second maps
+each risk to the mechanism that answers it — and both are covered by tests and
+by the evaluation harness.
+
+| Dimension | A typical LLM demo | CASEFILE |
+|---|---|---|
+| Tool access | The model decides which function to call | Per-agent allow-list, re-checked by the registry before any tool runs |
+| Prompt safety | Claim text concatenated into the prompt | Untrusted content quarantined behind explicit delimiters |
+| Output handling | JSON parsed and hoped for | Pydantic validation plus domain consistency checks, with bounded retries |
+| Cost | Token count watched after the fact | Seven pre-flight budget dimensions; exhaustion is a terminal state |
+| Audit | Logs | Append-only checkpoint ledger, replayable step for step |
+| Final decision | The model's recommendation | Human approval gate; the reviewer only *recommends* |
 
 | Risk | Mechanism | Where |
 |---|---|---|
@@ -696,7 +715,7 @@ provider key is configured.
 
 ---
 
-## Repository layout
+## Repository layout 🗂️
 
 ```
 casefile/
@@ -725,7 +744,7 @@ casefile/
 
 ---
 
-## Documentation
+## Documentation 📚
 
 | Document | Description |
 |---|---|
@@ -749,7 +768,7 @@ casefile/
 
 ---
 
-## Status
+## Status 📈
 
 Phases 0–12 are implemented and covered by the gates above: agents and tool
 layer, workflow engine and batch orchestration, persistence, checkpoints and
@@ -765,13 +784,13 @@ not a trained classifier.
 
 ---
 
-## Contributing
+## Contributing 🤝
 
 See [`CONTRIBUTING.md`](CONTRIBUTING.md). Conventional Commits, `pre-commit`
 hooks, and the gates above are expected on every PR; CI must be green.
 
 ---
 
-## License
+## License ⚖️
 
 Apache License 2.0 — see [`LICENSE`](LICENSE).

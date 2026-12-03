@@ -2,7 +2,8 @@
 CASEFILE specialized agents (Phase 4, AGENTS.md).
 
 Provider-agnostic specialists behind typed boundaries: supervisor,
-extractor, investigator, reviewer. Real behavior, no fake intelligence;
+extractor, investigator, reviewer, translator, fraud analyst, compliance
+officer. Real behavior, no fake intelligence;
 deterministic test provider included, real adapters optional and key-gated.
 """
 
@@ -46,6 +47,7 @@ from casefile.agents.providers import (
 from casefile.agents.results import AgentError, AgentErrorCategory, AgentExecutionRecord
 from casefile.agents.reviewer import ALLOWED_REVIEWER_TOOLS, ReviewerAgent
 from casefile.agents.supervisor_agent import SupervisorAgent
+from casefile.agents.translator import TranslatorAgent
 
 __all__ = [
     "LangChainProviderAdapter",
@@ -87,4 +89,5 @@ __all__ = [
     "ALLOWED_REVIEWER_TOOLS",
     "ReviewerAgent",
     "SupervisorAgent",
+    "TranslatorAgent",
 ]

@@ -325,6 +325,34 @@ class ComplianceReviewResult(BaseModel):
     schema_version: str = "1.0.0"
 
 
+class TranslationAgentRequest(BaseModel):
+    """Caller -> Translator agent contract: claim text in its source language."""
+
+    workflow_id: UUID
+    text: str
+    source_language: str | None = Field(
+        default=None, description="ISO 639-1 code, or None/'auto' to detect it"
+    )
+    target_language: str = Field(default="en", description="ISO 639-1 target code")
+
+
+class TranslationAgentResult(BaseModel):
+    """Translator -> caller contract. Language normalization only, never a decision.
+
+    The content hashes are provenance computed by the agent from the request text
+    and the returned translation; they are never taken from model output.
+    """
+
+    workflow_id: UUID
+    source_language: str
+    target_language: str = "en"
+    translated_text: str
+    was_translated: bool = False
+    original_content_hash: str = ""
+    translated_content_hash: str = ""
+    schema_version: str = "1.0.0"
+
+
 class CounterOfferStatus(str, Enum):
     """Lifecycle status of a structured counter-offer (Phase 12.4)."""
 

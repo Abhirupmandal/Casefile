@@ -499,7 +499,7 @@ def test_extractor_agent_fails_closed_on_translation_failure() -> None:
 
     with pytest.raises(AgentFailedError) as exc_info:
         extractor.run(req, ctx)
-    assert exc_info.value.error.code == "TRANSLATION_FAILED"
+    assert exc_info.value.error.code == "TRANSLATION_TIMEOUT"
 
 
 # ==============================================================================

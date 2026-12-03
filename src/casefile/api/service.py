@@ -23,14 +23,18 @@ from pydantic import ValidationError
 from sqlalchemy import Engine, text
 from sqlalchemy.orm import Session, sessionmaker
 
+from casefile.agents.base import AgentFailedError
 from casefile.agents.compliance_officer import ComplianceOfficerAgent
+from casefile.agents.context import AgentContext
 from casefile.agents.deterministic import DeterministicProvider
 from casefile.agents.extractor import ExtractorAgent
 from casefile.agents.fraud_analyst import FraudAnalystAgent
 from casefile.agents.investigator import InvestigatorAgent
 from casefile.agents.panel import AdvisoryPanel
 from casefile.agents.providers import LLMRequest, LLMResponse
+from casefile.agents.results import AgentExecutionRecord
 from casefile.agents.reviewer import ReviewerAgent
+from casefile.agents.translator import TranslatorAgent
 from casefile.api.auth import Principal, Role
 from casefile.api.schemas.models import (
     ActiveLearningExemplarResponse,
@@ -109,9 +113,11 @@ from casefile.models.contracts import (
     CounterOfferStatus,
     DecisionExplanation,
     DisasterContext,
+    TranslationAgentRequest,
     WorkflowState,
 )
 from casefile.models.domain import (
+    AgentType,
     ApprovalStatus,
     Claim,
     ClaimType,
@@ -154,6 +160,9 @@ _SYNTHETIC_PROVIDERS = frozenset(
         "reviewer-prov",
         "fraud-analyst-prov",
         "compliance-prov",
+        # The harness's translation double bills nothing; a hosted translation
+        # client has its own provider name and stays "metered".
+        "fake_translation_service",
     }
 )
 
@@ -613,6 +622,67 @@ class ApiService:
     # Workflow & Claim Operations
     # ==================================================================
 
+    def _normalize_claim_language(
+        self, claim_input: ClaimInput, workflow_run_id: UUID
+    ) -> ClaimInput:
+        """Run the Translator agent over a non-English claim description.
+
+        Intake is where a claim's free text is normalized, using the same
+        translation service the extractor uses for documents. The workflow sees
+        the typed, hashed translation while the persisted claim row keeps the
+        original wording. A translator failure is recorded and the original text
+        is kept, because losing one normalization step must not strand a claim
+        the extractor can still process.
+        """
+        language = (claim_input.language or "en").strip().lower()
+        if (
+            self._translation_client is None
+            or language == "en"
+            or not claim_input.description.strip()
+        ):
+            return claim_input
+
+        agent = TranslatorAgent(self._translation_client)
+        context = AgentContext(
+            claim_id=claim_input.claim_id,
+            workflow_run_id=workflow_run_id,
+            agent=AgentType.TRANSLATOR,
+        )
+        try:
+            result, record = agent.run(
+                TranslationAgentRequest(
+                    workflow_id=workflow_run_id,
+                    text=claim_input.description,
+                    source_language=language,
+                    target_language="en",
+                ),
+                context,
+            )
+        except AgentFailedError as exc:
+            if exc.record is not None:
+                self._persist_translation_record(exc.record, workflow_run_id, claim_input.claim_id)
+            logger.warning(
+                "Claim translation failed for run %s (%s); keeping the original text",
+                workflow_run_id,
+                exc.error.code,
+            )
+            return claim_input
+
+        self._persist_translation_record(record, workflow_run_id, claim_input.claim_id)
+        return claim_input.model_copy(update={"description": result.translated_text})
+
+    def _persist_translation_record(
+        self, record: AgentExecutionRecord, workflow_run_id: UUID, claim_id: UUID
+    ) -> None:
+        """Store one translation execution so intake normalization stays auditable."""
+        with self._uow() as uow:
+            uow.agent_executions.save(
+                record,
+                operation="translation",
+                claim_id=claim_id,
+                workflow_run_id=workflow_run_id,
+            )
+
     def submit_claim(
         self,
         request: ClaimSubmissionRequest,
@@ -668,6 +738,7 @@ class ApiService:
                 uow.claims.save(claim_entity)
 
         w_run_id = uuid4()
+        claim_input = self._normalize_claim_language(claim_input, w_run_id)
         fraud_res: FraudRiskResult | None = None
         if self._fraud_service is not None:
             fraud_req = FraudRiskRequest(
