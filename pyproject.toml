@@ -174,6 +174,9 @@ markers = [
 # Coverage configuration
 [tool.coverage.run]
 source = ["src/casefile"]
+# CI gives each job its own COVERAGE_FILE (`.coverage.unit`, `.coverage.integration`,
+# `.coverage.security`); the `coverage` job combines them into one data file
+# before the gate in [tool.coverage.report] runs.
 omit = [
     "*/tests/*",
     "*/__pycache__/*",
@@ -181,6 +184,16 @@ omit = [
 ]
 
 [tool.coverage.report]
+# Coverage gate. Enforced in CI on the union of the unit, integration and
+# security suites (each job writes its own data file and a `coverage` job
+# combines them) -- never on a single suite, which would be meaningless: the
+# unit suite alone sits at 74.97%.
+# Baseline on that union: 86.32% (15,166 statements, 2,074 missed). The floor
+# sits below it for headroom on platform-specific lines; raise it as coverage
+# improves. The whole local suite (which also runs the 415 unit tests CI does
+# not select) is at 89.66%.
+# Use `--cov-fail-under=0` (or `--no-cov`) for partial/targeted runs.
+fail_under = 85
 exclude_lines = [
     "pragma: no cover",
     "def __repr__",

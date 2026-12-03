@@ -616,7 +616,7 @@ Measured on the current `main` (Python 3.11, deterministic provider):
 | Security | 162 | 162 passed |
 | Evaluation | 24 | 24 passed |
 | **All suites** | **958** | **956 passed, 2 skipped** |
-| Line coverage | 14,119 statements | **90%** (1,470 missed) |
+| Line coverage | 15,166 statements | **90%** (1,568 missed) |
 
 Local notes:
 
@@ -628,7 +628,11 @@ Local notes:
   `coverage.xml` and are uploaded as a CI artifact.
 - Unit, integration and security suites run as three separate CI jobs, so a
   security regression fails the build on its own rather than hiding in a
-  combined run.
+  combined run. Each job keeps its own coverage data file; a fourth job
+  combines them and fails the build under the 85% floor (`fail_under` in
+  `pyproject.toml`) measured on that union (86.32% today).
+- The `ui/` console has its own CI job (`npm ci && npm test && npm run build`),
+  so a broken console fails the build independently of the Python suites.
 
 ---
 

@@ -96,12 +96,14 @@ jobs:
             --cov=casefile \
             --cov-report=term-missing \
             --cov-report=xml \
+            --cov-fail-under=0 \
             -v \
             --tb=short \
             -m "unit"
-          poetry run pytest tests/unit/test_packaging.py -v --tb=short
+          poetry run pytest tests/unit/test_packaging.py --no-cov -v --tb=short
         env:
           CASEFILE_ENV: test
+          COVERAGE_FILE: .coverage.unit
 
       - name: Upload coverage report
         uses: actions/upload-artifact@v7
@@ -111,6 +113,98 @@ jobs:
           path: |
             htmlcov/
             coverage.xml
+
+      - name: Upload coverage data
+        uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: coverage-data-unit
+          path: .coverage.*
+          if-no-files-found: ignore
+
+  pip_audit:
+    name: "Dependency Vulnerabilities"
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    needs: quality
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Set up Python ${{ env.PYTHON_VERSION }}
+        uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install Poetry
+        run: pip install poetry==${{ env.POETRY_VERSION }}
+
+      - name: Configure Poetry
+        run: poetry config virtualenvs.in-project true
+
+      - name: Cache virtualenv
+        uses: actions/cache@v6
+        with:
+          path: .venv
+          key: venv-${{ runner.os }}-py${{ env.PYTHON_VERSION }}-${{ hashFiles('poetry.lock') }}
+          restore-keys: |
+            venv-${{ runner.os }}-py${{ env.PYTHON_VERSION }}-
+
+      - name: Install dependencies
+        run: poetry install --no-interaction
+
+      - name: Run pip-audit
+        run: poetry run pip-audit --format json --output pip-audit-report.json
+
+      - name: Upload audit results
+        uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: pip-audit-results
+          path: pip-audit-report.json
+          if-no-files-found: ignore
+
+  bandit:
+    name: "Security Lint (Bandit)"
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    needs: quality
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Set up Python ${{ env.PYTHON_VERSION }}
+        uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install Poetry
+        run: pip install poetry==${{ env.POETRY_VERSION }}
+
+      - name: Configure Poetry
+        run: poetry config virtualenvs.in-project true
+
+      - name: Cache virtualenv
+        uses: actions/cache@v6
+        with:
+          path: .venv
+          key: venv-${{ runner.os }}-py${{ env.PYTHON_VERSION }}-${{ hashFiles('poetry.lock') }}
+          restore-keys: |
+            venv-${{ runner.os }}-py${{ env.PYTHON_VERSION }}-
+
+      - name: Install dependencies
+        run: poetry install --no-interaction
+
+      - name: Run bandit
+        run: poetry run bandit -r src/ -f html -o bandit-report.html
+
+      - name: Upload bandit results
+        uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: bandit-results
+          path: bandit-report.html
+          if-no-files-found: ignore
 
   integration:
     name: "Integration Tests"
@@ -146,11 +240,22 @@ jobs:
       - name: Run integration tests
         run: |
           poetry run pytest tests/integration/ \
-            --no-cov \
+            --cov=casefile \
+            --cov-report=xml:coverage.xml \
+            --cov-fail-under=0 \
             -v \
             --tb=short
         env:
           CASEFILE_ENV: test
+          COVERAGE_FILE: .coverage.integration
+
+      - name: Upload coverage data
+        uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: coverage-data-integration
+          path: .coverage.*
+          if-no-files-found: ignore
 
   security:
     name: "Security Tests"
@@ -186,8 +291,76 @@ jobs:
       - name: Run security tests
         run: |
           poetry run pytest tests/security/ \
-            --no-cov \
+            --cov=casefile \
+            --cov-report=xml:coverage.xml \
+            --cov-fail-under=0 \
             -v \
             --tb=short
         env:
           CASEFILE_ENV: test
+          COVERAGE_FILE: .coverage.security
+
+      - name: Upload coverage data
+        uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: coverage-data-security
+          path: .coverage.*
+          if-no-files-found: ignore
+
+  coverage:
+    name: "Coverage Gate"
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    needs: [test, integration, security]
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Set up Python ${{ env.PYTHON_VERSION }}
+        uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install Poetry
+        run: pip install poetry==${{ env.POETRY_VERSION }}
+
+      - name: Configure Poetry
+        run: poetry config virtualenvs.in-project true
+
+      - name: Cache virtualenv
+        uses: actions/cache@v6
+        with:
+          path: .venv
+          key: venv-${{ runner.os }}-py${{ env.PYTHON_VERSION }}-${{ hashFiles('poetry.lock') }}
+          restore-keys: |
+            venv-${{ runner.os }}-py${{ env.PYTHON_VERSION }}-
+
+      - name: Install dependencies
+        run: poetry install --no-interaction
+
+      - name: Download unit coverage data
+        uses: actions/download-artifact@v4
+        with:
+          name: coverage-data-unit
+          path: cov/unit
+
+      - name: Download integration coverage data
+        uses: actions/download-artifact@v4
+        with:
+          name: coverage-data-integration
+          path: cov/integration
+
+      - name: Download security coverage data
+        uses: actions/download-artifact@v4
+        with:
+          name: coverage-data-security
+          path: cov/security
+
+      - name: Combine suites and enforce floor (fail_under)
+        run: |
+          poetry run coverage combine \
+            cov/unit/.coverage.unit \
+            cov/integration/.coverage.integration \
+            cov/security/.coverage.security
+          poetry run coverage report --precision=2
