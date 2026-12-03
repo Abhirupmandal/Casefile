@@ -229,7 +229,8 @@ class BaseAgent(ABC, Generic[InputT, OutputT]):
                     return self._fail(ctx, started, guarded, attempts=attempt, reasons=reasons)
                 reasons.append(f"attempt-{attempt}: {mapped.code}")
                 self._emit_retry(ctx, mapped)
-        assert last_error is not None
+        if last_error is None:
+            raise RuntimeError("No error recorded after retry loop exhaustion")
         return self._fail(ctx, started, last_error, attempts=ctx.max_attempts, reasons=reasons)
 
     def _check_retry_guard(self, next_attempt: int) -> AgentError | None:

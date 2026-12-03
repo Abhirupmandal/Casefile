@@ -1914,7 +1914,9 @@ def _row_counts(engine: Engine) -> dict[str, int]:
     with engine.connect() as conn:
         for table in tables:
             try:
-                result = conn.execute(text(f"SELECT COUNT(*) FROM {table}"))  # noqa: S608
+                # Identifiers cannot be bound as parameters; `table` is taken from
+                # the fixed whitelist above, so the interpolation is not injectable.
+                result = conn.execute(text(f"SELECT COUNT(*) FROM {table}"))  # nosec B608
                 counts[table] = int(result.scalar() or 0)
             except Exception:
                 counts[table] = -1

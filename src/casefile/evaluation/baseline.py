@@ -57,8 +57,8 @@ class BaselineComparisonResult(BaseModel):
 # Default Phase 6 baseline established on the 30-case dataset
 DEFAULT_PHASE6_BASELINE: dict[str, Any] = {
     "evaluation_version": "1.0.0",
-    "total_cases": 30,
-    "pass_rate": 1.0,
+    "total_cases": 30,  # nosec B105
+    "pass_rate": 1.0,  # nosec B105
     "path_accuracy": 1.0,
     "terminal_state_accuracy": 1.0,
     "replay_determinism_rate": 1.0,

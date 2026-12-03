@@ -128,7 +128,7 @@ class RedisRateLimiter:
 
             remaining = max(0, max_requests - current_count - 1)
             return True, remaining, 0.0
-        except Exception:
+        except Exception:  # nosec B110
             # Fall back safely to in-memory rate limiter on Redis failure
             return self._fallback.acquire(key, max_requests, window_seconds)
 
@@ -137,7 +137,7 @@ class RedisRateLimiter:
             keys = self._client.keys(f"{self._key_prefix}*")
             if keys:
                 self._client.delete(*keys)
-        except Exception:
+        except Exception:  # nosec B110
             pass
         self._fallback.reset()
 

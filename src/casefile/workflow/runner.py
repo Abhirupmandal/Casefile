@@ -1073,7 +1073,8 @@ class WorkflowRunner:
                 )
                 return self._apply_and_persist(snapshot, event, run_ctx, wf_ctx)
 
-        assert wf_ctx.claim is not None
+        if wf_ctx.claim is None:
+            raise RuntimeError("Claim input is required for workflow execution")
         if isinstance(wf_ctx.claim, ClaimInput):
             claim_input = wf_ctx.claim
         elif wf_ctx.extraction_result is not None:

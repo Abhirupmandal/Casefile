@@ -146,7 +146,8 @@ class ExtractorAgent(BaseAgent[ExtractionRequest, ExtractionResult]):
 
     def _translate_document(self, doc_key: str, doc_text: str) -> TranslatedDocument:
         """Translate one document through the shared translation service."""
-        assert self._translation_service is not None
+        if self._translation_service is None:
+            raise RuntimeError("Translation service not configured")
         try:
             return self._translation_service.translate_document(
                 document_ref=doc_key, content=doc_text, target_language="en"
