@@ -48,7 +48,7 @@ uvicorn = ">=0.30.0"
 # Utilities
 python-dotenv = "^1.0"
 tenacity = "^9.2"
-click = "^8.1"
+click = "^8.5"
 
 [tool.poetry.group.dev.dependencies]
 # Testing
