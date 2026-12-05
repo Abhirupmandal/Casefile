@@ -631,8 +631,12 @@ Local notes:
   combined run. Each job keeps its own coverage data file; a fourth job
   combines them and fails the build under the 85% floor (`fail_under` in
   `pyproject.toml`) measured on that union (86.32% today).
-- The `ui/` console has its own CI job (`npm ci && npm test && npm run build`),
-  so a broken console fails the build independently of the Python suites.
+- The `ui/` console has its own CI job
+  (`npm ci && npm run test:coverage && npm run build`), so a broken console
+  fails the build independently of the Python suites. Coverage is measured on
+  the shipped views (test files, the Vite bootstrap and type-only modules are
+  excluded) and gated at 80% lines / 78% statements in `ui/vite.config.ts`,
+  against 85.5% lines today.
 
 ---
 

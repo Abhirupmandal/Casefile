@@ -386,9 +386,9 @@ jobs:
         working-directory: ui
         run: npm ci
 
-      - name: Run tests
+      - name: Run tests with coverage (thresholds enforced)
         working-directory: ui
-        run: npm test
+        run: npm run test:coverage
 
       - name: Build
         working-directory: ui
