@@ -125,6 +125,7 @@ jobs:
           name: coverage-data-unit
           path: .coverage.*
           if-no-files-found: ignore
+          include-hidden-files: true
 
   pip_audit:
     name: "Dependency Vulnerabilities"
@@ -260,6 +261,7 @@ jobs:
           name: coverage-data-integration
           path: .coverage.*
           if-no-files-found: ignore
+          include-hidden-files: true
 
   security:
     name: "Security Tests"
@@ -311,6 +313,7 @@ jobs:
           name: coverage-data-security
           path: .coverage.*
           if-no-files-found: ignore
+          include-hidden-files: true
 
   coverage:
     name: "Coverage Gate"
