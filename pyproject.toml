@@ -50,9 +50,13 @@ python-dotenv = "^1.0"
 tenacity = "^9.2"
 click = "^8.1"
 
+# Transitive security floors (pip-audit)
+# redis >=5 depends on pyjwt >=2.9; 2.15 fixes PYSEC-2026-4141 / PYSEC-2026-4183.
+pyjwt = ">=2.15.0"
+
 [tool.poetry.group.dev.dependencies]
 # Testing
-pytest = "^8.3"
+pytest = "^9.0.3"
 pytest-asyncio = "^1.5"
 pytest-cov = "^7.1"
 pytest-mock = "^3.17"
@@ -63,7 +67,14 @@ ruff = "^0.17"
 black = "^26.10"
 mypy = "^2.4"
 bandit = "^1.9"
+pip-audit = "^2.9"
 pre-commit = "^4.7"
+
+# Transitive security floors (pip-audit)
+# pre-commit depends on virtualenv >=20.10; 21.14.10 fixes PYSEC-2026-4372..4387.
+virtualenv = ">=21.14.10"
+# Poetry seeds setuptools into the venv; 84.1 fixes GHSA-xmj3-9gf7-h52w.
+setuptools = ">=84.1"
 
 # Type stubs
 types-redis = "^4.6"
