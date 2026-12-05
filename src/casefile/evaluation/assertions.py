@@ -28,8 +28,8 @@ INVARIANT_LETTERS: tuple[str, ...] = tuple("ABCDEFGHIJKLMNOP")
 class InvariantStatus(str, Enum):
     """PASS / FAIL / SKIPPED for one invariant."""
 
-    PASS: str = "PASS"
-    FAIL: str = "FAIL"
+    PASS = "PASS"
+    FAIL = "FAIL"
     SKIPPED = "SKIPPED"
 
 

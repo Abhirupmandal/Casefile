@@ -31,8 +31,8 @@ _REQUIRED_CSP_DIRECTIVES = ("object-src", "base-uri", "frame-ancestors")
 class CheckStatus(str, Enum):
     """Outcome of one posture check."""
 
-    PASS: str = "PASS"  # nosec B105
-    WARN: str = "WARN"  # nosec B105
+    PASS = "PASS"  # nosec B105
+    WARN = "WARN"  # nosec B105
     FAIL = "FAIL"
 
 
