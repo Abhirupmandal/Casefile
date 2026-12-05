@@ -1539,13 +1539,17 @@ class ScenarioRunner:
                 ),
                 ctx,
             )
-            assert result.record is not None
+            if result.record is None:
+                raise RuntimeError(f"transition for {trigger} produced no record")
             records.append(result.record)
             snapshot = result.snapshot
             path_states.append(snapshot.current_state)
             store.save_snapshot_and_audit(snapshot, result.record)
             clock.advance(1)
-        assert snapshot.current_state == WorkflowState.HUMAN_APPROVAL
+        if snapshot.current_state != WorkflowState.HUMAN_APPROVAL:
+            raise RuntimeError(
+                f"approval race expected HUMAN_APPROVAL, got {snapshot.current_state}"
+            )
 
         request = HumanApprovalRequest(
             workflow_run_id=run_id,

@@ -14,6 +14,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import json
+import logging
 import threading
 import time
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -38,6 +39,8 @@ from casefile.tools.contracts import (
     ToolStatus,
 )
 from casefile.workflow.hooks import EventSink, HookPayload, NullSink, WorkflowHookEvent
+
+logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
     from casefile.observability.provider import Observability
@@ -263,7 +266,11 @@ class ToolRegistry:
                         )
                         return outcome
                     except Exception:
-                        pass  # Fail open to live execution if cached deserialization fails
+                        # Fail open to live execution if cached deserialization fails
+                        logger.debug(
+                            "cached tool output unusable; falling back to live execution",
+                            exc_info=True,
+                        )
 
             self._emit(WorkflowHookEvent.TOOL_STARTED, ctx, tool_name, str(invocation_id))
             output, duration_ms = self._run_bounded(tool, parsed, ctx)

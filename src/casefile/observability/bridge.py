@@ -9,8 +9,12 @@ business state commits never wait on telemetry.
 
 from __future__ import annotations
 
+import logging
+
 from casefile.observability.meters import CasefileMeters
 from casefile.workflow.hooks import EventSink, HookPayload, WorkflowHookEvent
+
+logger = logging.getLogger(__name__)
 
 _EVENT_METRICS: dict[WorkflowHookEvent, tuple[str, dict[str, str]]] = {
     WorkflowHookEvent.WORKFLOW_STARTED: ("casefile.workflow.runs", {"outcome": "started"}),
@@ -57,7 +61,7 @@ class HookBridge(EventSink):
             name, labels = mapping
             self._meters.record_counter(name, 1.0, dict(labels))
         except Exception:
-            pass
+            logger.debug("hook metric emission failed", exc_info=True)
 
     def on_event(self, event: WorkflowHookEvent, data: dict[str, object] | None = None) -> None:
         """Compatibility method for direct event dispatch; never raises."""
@@ -70,4 +74,4 @@ class HookBridge(EventSink):
             name, labels = mapping
             self._meters.record_counter(name, 1.0, dict(labels))
         except Exception:
-            pass
+            logger.debug("hook metric emission failed", exc_info=True)

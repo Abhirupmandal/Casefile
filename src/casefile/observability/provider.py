@@ -9,11 +9,14 @@ otherwise. Shutdown is best-effort. Tests bypass the network entirely
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from casefile.config import ObservabilityConfig
 from casefile.observability.meters import CasefileMeters
 from casefile.observability.tracer import OtelTracer
+
+logger = logging.getLogger(__name__)
 
 
 class Observability:
@@ -48,7 +51,7 @@ class Observability:
                 if provider_shutdown is not None:
                     provider_shutdown()
             except Exception:
-                pass
+                logger.debug("observability shutdown callback failed", exc_info=True)
 
     @staticmethod
     def disabled(service_name: str = "casefile") -> Observability:
@@ -101,7 +104,7 @@ def configure_observability(config: ObservabilityConfig) -> Observability:
                 exporter = OTLPSpanExporter(endpoint=_otlp_endpoint(config))
                 provider.add_span_processor(BatchSpanProcessor(exporter))
             except Exception:
-                pass
+                logger.debug("OTLP span exporter unavailable; tracing stays local", exc_info=True)
         trace_api.set_tracer_provider(provider)
         sdk_tracer = provider.get_tracer(service_name)
         tracer = OtelTracer(tracer=sdk_tracer, enabled=tracing_enabled, service_name=service_name)

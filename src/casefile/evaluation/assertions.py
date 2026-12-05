@@ -28,7 +28,7 @@ INVARIANT_LETTERS: tuple[str, ...] = tuple("ABCDEFGHIJKLMNOP")
 class InvariantStatus(str, Enum):
     """PASS / FAIL / SKIPPED for one invariant."""
 
-    PASS = "PASS"
+    PASS = "PASS"  # nosec B105 - status label, not a credential
     FAIL = "FAIL"
     SKIPPED = "SKIPPED"
 
