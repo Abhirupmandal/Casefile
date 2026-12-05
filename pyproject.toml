@@ -48,7 +48,7 @@ uvicorn = ">=0.30.0"
 # Utilities
 python-dotenv = "^1.0"
 tenacity = "^9.2"
-click = "^8.1"
+click = "^8.5"
 
 # Transitive security floors (pip-audit)
 # redis >=5 depends on pyjwt >=2.9; 2.15 fixes PYSEC-2026-4141 / PYSEC-2026-4183.
