@@ -62,6 +62,7 @@ faker = "^30.0"
 ruff = "^0.17"
 black = "^26.10"
 mypy = "^2.4"
+bandit = "^1.9"
 pre-commit = "^4.7"
 
 # Type stubs
