@@ -315,11 +315,64 @@ jobs:
           if-no-files-found: ignore
           include-hidden-files: true
 
+  evaluation:
+    name: "Evaluation Tests"
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    needs: quality
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Set up Python ${{ env.PYTHON_VERSION }}
+        uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install Poetry
+        run: pip install poetry==${{ env.POETRY_VERSION }}
+
+      - name: Configure Poetry
+        run: poetry config virtualenvs.in-project true
+
+      - name: Cache virtualenv
+        uses: actions/cache@v6
+        with:
+          path: .venv
+          key: venv-${{ runner.os }}-py${{ env.PYTHON_VERSION }}-${{ hashFiles('poetry.lock') }}
+          restore-keys: |
+            venv-${{ runner.os }}-py${{ env.PYTHON_VERSION }}--
+
+      - name: Install dependencies
+        run: poetry install --no-interaction
+
+      - name: Run evaluation tests
+        run: |
+          poetry run pytest tests/evaluation/ \
+            --cov=casefile \
+            --cov-report=term-missing \
+            --cov-report=xml:coverage.xml \
+            --cov-fail-under=0 \
+            -v \
+            --tb=short
+        env:
+          CASEFILE_ENV: test
+          COVERAGE_FILE: .coverage.evaluation
+
+      - name: Upload coverage data
+        uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: coverage-data-evaluation
+          path: .coverage.*
+          if-no-files-found: ignore
+          include-hidden-files: true
+
   coverage:
     name: "Coverage Gate"
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    needs: [test, integration, security]
+    needs: [test, integration, security, evaluation]
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
@@ -391,6 +444,12 @@ jobs:
       - name: Install dependencies
         working-directory: ui
         run: npm ci
+
+      - name: Run npm audit
+        working-directory: ui
+        run: npm audit --audit-level=high
+        env:
+          npm_config_audit_json: true
 
       - name: Run tests with coverage (thresholds enforced)
         working-directory: ui

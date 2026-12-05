@@ -180,6 +180,7 @@ addopts = [
 markers = [
     "unit: Unit tests (fast, isolated)",
     "integration: Integration tests (require external services)",
+    "evaluation: Evaluation tests (deterministic, offline)",
     "slow: Slow tests (>1 second)",
 ]
 
