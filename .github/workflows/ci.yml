@@ -91,6 +91,9 @@ jobs:
       - name: Install dependencies
         run: poetry install --no-interaction
 
+      - name: Build distributions
+        run: poetry build
+
       - name: Run unit tests with coverage
         run: |
           poetry run pytest tests/unit/ \
