@@ -7,12 +7,29 @@ The root netguard lives in tests/conftest.py and applies to all tests.
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from pathlib import Path
 from uuid import UUID, uuid4
 
 import pytest
 
 from casefile.workflow.context import FixedClock, RunContext
 from casefile.workflow.engine import WorkflowEngine
+
+_UNIT_DIR = Path(__file__).resolve().parent
+
+
+def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
+    """Mark every test collected under ``tests/unit/`` as ``unit``.
+
+    The suite directory is the source of truth, not per-test decorators: suites
+    added later (Phase 12, active learning, ...) would otherwise be silently
+    skipped by ``pytest -m unit``, which is how CI selects this job.
+    """
+    for item in items:
+        if _UNIT_DIR not in Path(item.path).resolve().parents:
+            continue
+        if item.get_closest_marker("unit") is None:
+            item.add_marker(pytest.mark.unit)
 
 
 @pytest.fixture

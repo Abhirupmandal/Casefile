@@ -369,6 +369,13 @@ def test_evaluation_scenario():
     pass
 ```
 
+Everything under `tests/unit/` is marked `unit` automatically by
+`tests/unit/conftest.py` (`pytest_collection_modifyitems`), because CI selects
+this job with `pytest tests/unit/ -m unit`. The directory is the source of
+truth: a new test module added there is covered without touching decorators,
+and an explicit `@pytest.mark.unit` is redundant (harmless, and still used by
+older modules).
+
 ---
 
 ## Common Tasks
