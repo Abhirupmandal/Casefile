@@ -32,10 +32,7 @@ updates:
     commit-message:
       prefix: "chore(deps)"
     groups:
-      critical:
-        patterns:
-          - "high"
-          - "moderate"
-          - "low"
-      lockfile-only:
-        patterns: []
+      minor-and-patch:
+        update-types:
+          - "minor"
+          - "patch"
