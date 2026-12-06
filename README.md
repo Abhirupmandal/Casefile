@@ -5,8 +5,8 @@
 **Multi-agent insurance claim adjudication where every decision is budgeted, checkpointed and replayable.**
 
 [![CI](https://github.com/Abhirupmandal/Casefile/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Abhirupmandal/Casefile/actions/workflows/ci.yml)
-[![Coverage: 90%](https://img.shields.io/badge/coverage-90%25-brightgreen.svg)](#quality-gates-)
-[![Tests: 958](https://img.shields.io/badge/tests-958-brightgreen.svg)](#quality-gates-)
+[![Coverage: 89.5%](https://img.shields.io/badge/coverage-89.5%25-brightgreen.svg)](#quality-gates-)
+[![Tests: 1373](https://img.shields.io/badge/tests-1373-brightgreen.svg)](#quality-gates-)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/downloads/)
 [![Types: mypy strict](https://img.shields.io/badge/types-mypy%20strict-informational.svg)](pyproject.toml)
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
@@ -16,7 +16,7 @@
 
 <br/>
 
-**14 states** · **8 terminal** · **7 budget dimensions** · **6 typed tools** · **45 routes** · **958 tests** · **90% coverage**
+**14 states** · **8 terminal** · **7 budget dimensions** · **6 typed tools** · **45 routes** · **1373 tests** · **89.5% coverage**
 
 <br/>
 
@@ -392,7 +392,7 @@ sequenceDiagram
 | 🌐 | **Surface** | 14 routers / 45 route handlers under `/api/v1`, plus `/health`, `/ready`, `/console` |
 | 💸 | **Budgets** | 7 dimensions: input/output/total tokens, cost, steps, wall clock, rework |
 | 🧪 | **Evaluation** | 30-case dataset + G01–G15 golden scenarios, checkpoint replay |
-| ✅ | **Tests** | 958 across unit, integration, security and evaluation suites; 90% line coverage |
+| ✅ | **Tests** | 1373 across unit, integration, security and evaluation suites; 89.5% line coverage on that union |
 
 ---
 
@@ -605,38 +605,44 @@ poetry run mypy src tests          # strict mode, tests included
 poetry run pytest tests/unit -m unit
 poetry run pytest tests/integration
 poetry run pytest tests/security
+poetry run pytest tests/evaluation
 ```
 
-Measured on the current `main` (Python 3.11, deterministic provider):
+Measured locally on `main` (Windows, Python 3.11.16, deterministic provider; CI
+runs the same selections on Ubuntu):
 
 | Suite | Collected | Result |
 |---|---|---|
-| Unit (`-m unit`) | 629 | 629 passed, 415 deselected |
+| Unit (`-m unit`) | 1,044 | 1,044 passed |
 | Integration | 143 | 141 passed, 2 skipped |
 | Security | 162 | 162 passed |
 | Evaluation | 24 | 24 passed |
-| **All suites** | **958** | **956 passed, 2 skipped** |
-| Line coverage | 15,166 statements | **90%** (1,568 missed) |
+| **All suites** | **1,373** | **1,371 passed, 2 skipped** |
+| Line coverage | 15,189 statements | **89.5%** (1,601 missed) |
 
 Local notes:
 
-- The full suite takes roughly 5–8 minutes; add `--no-cov` while iterating.
+- The unit suite alone takes about 7 minutes on a laptop; add `--no-cov` while
+  iterating, or select a file.
 - `tests/conftest.py` installs a network guard that blocks non-localhost sockets,
   so a test that silently reaches the internet fails loudly.
 - `poetry run casefile evaluate` fails the process if any scenario regresses.
 - Coverage omits tests and migrations; reports go to `htmlcov/` and
   `coverage.xml` and are uploaded as a CI artifact.
-- Unit, integration and security suites run as three separate CI jobs, so a
-  security regression fails the build on its own rather than hiding in a
-  combined run. Each job keeps its own coverage data file; a fourth job
-  combines them and fails the build under the 85% floor (`fail_under` in
-  `pyproject.toml`) measured on that union (86.32% today).
+- Unit, integration, security and evaluation suites run as separate CI jobs, so
+  a security regression fails the build on its own rather than hiding in a
+  combined run. The first three each keep their own coverage data file; a
+  further job combines them and fails the build under the 85% floor
+  (`fail_under` in `pyproject.toml`) measured on that union (89.5% today).
+- Every test under `tests/unit/` carries the `unit` marker —
+  `tests/unit/conftest.py` applies it during collection, so `-m unit` selects
+  the whole directory and a new module there cannot be silently skipped.
 - The `ui/` console has its own CI job
   (`npm ci && npm run test:coverage && npm run build`), so a broken console
   fails the build independently of the Python suites. Coverage is measured on
   the shipped views (test files, the Vite bootstrap and type-only modules are
-  excluded) and gated at 80% lines / 78% statements in `ui/vite.config.ts`,
-  against 85.5% lines today.
+  excluded) and gated at 75% statements / 68% branches / 67% functions / 75%
+  lines in `ui/vite.config.ts`, against 83.4% statements and 85.5% lines today.
 
 ---
 
@@ -778,11 +784,14 @@ casefile/
 
 ## Status 📈
 
-Phases 0–12 are implemented and covered by the gates above: agents and tool
+Phases 0–13 are implemented and covered by the gates above: agents and tool
 layer, workflow engine and batch orchestration, persistence, checkpoints and
 replay, budgets, approval gate with counter-offers, fraud and translation,
 observability, evaluation, active learning with PII sanitisation, REST API and
-Operations Console. Per-phase evidence lives in `docs/phase-*-completion.md`.
+Operations Console — plus Phase 13, the API hardening layer (digest-only tokens,
+progressive lockout, security event stream, origin guard, response hardening).
+Per-phase evidence is archived in `docs/phase-completion-archive/`; the phase
+status is in [`docs/roadmap.md`](docs/roadmap.md).
 
 **Not claimed**: production throughput, latency and cost benchmarks. The
 evaluation suite measures correctness under a deterministic provider, not load,

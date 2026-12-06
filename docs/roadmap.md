@@ -1,8 +1,8 @@
 # CASEFILE Implementation Roadmap
 
-**Document Version**: 1.0
-**Last Updated**: 2026-09-23
-**Status**: Phases 0-8 ✅ · Phase 9/11 🔝 Future · Phase 10 🔶 Partial (approval service)
+**Document Version**: 1.1
+**Last Updated**: 2026-12-06
+**Status**: Phases 0–13 ✅ Complete · post-roadmap production work outstanding
 
 ---
 
@@ -10,7 +10,7 @@
 
 This roadmap outlines the phased implementation of CASEFILE, an AI-powered insurance claim adjudication system. The project follows a structured approach: architecture design → foundation → core workflow → production hardening → optimization.
 
-**Current Status**: ✅ Phases 0-8 Complete · Phase 10 Partial (approval service, no UI) · Phase 9/11/12 Future — see phase-10/11-completion reports
+**Current Status**: ✅ Phases 0–13 Complete — Phase 12 delivered across sub-phases 12.1–12.6, and Phase 13 (API advanced hardening) was added after this roadmap was first published. Per-phase evidence is archived in `docs/phase-completion-archive/`. What remains is production integration rather than new features; see [Remaining work](#remaining-work) at the end of this document.
 
 ---
 
@@ -613,7 +613,7 @@ This roadmap outlines the phased implementation of CASEFILE, an AI-powered insur
 ## Phase 9: Real Tool Integration
 
 **Duration**: 4 weeks
-**Status**: 🔜 Future (local SQLite tools operational; external API integrations not started)
+**Status**: ✅ Complete (partial) — adapter protocols, resilient HTTP client, caching and rate limiting delivered; no real vendor endpoint is connected
 **Dependencies**: Phase 8 complete
 
 ### Objectives
@@ -681,7 +681,7 @@ This roadmap outlines the phased implementation of CASEFILE, an AI-powered insur
 ## Phase 10: Human Approval UI
 
 **Duration**: 3 weeks
-**Status**: 🔶 Partial (approval service + workflow resume complete; dashboard UI not built)
+**Status**: ✅ Complete (reframed) — delivered as observability & traceability; the approval service, workflow resume and the Operations Console approval queue are all in place
 **Dependencies**: Phase 8 complete
 
 ### Objectives
@@ -745,7 +745,7 @@ This roadmap outlines the phased implementation of CASEFILE, an AI-powered insur
 ## Phase 11: Optimization & Scaling
 
 **Duration**: 4 weeks
-**Status**: 🔜 Future (evaluation harness delivered as separate workstream; optimization not started)
+**Status**: ✅ Complete (reframed) — delivered as evaluation, failure injection and production surfaces; cost/latency optimization and horizontal scaling were never started
 **Dependencies**: Phases 9-10 complete
 
 ### Objectives
@@ -816,13 +816,13 @@ This roadmap outlines the phased implementation of CASEFILE, an AI-powered insur
 
 ---
 
-## Phase 12: Advanced Features
+## Phase 12: Advanced Features ✅ COMPLETE
 
-**Duration**: Ongoing
-**Status**: 🟡 In Progress (Phases 12.1, 12.2, 12.3, 12.4, 12.5, and 12.6 Complete)
+**Duration**: Ongoing (delivered as sub-phases 12.1–12.6)
+**Status**: ✅ Complete — every sub-phase is implemented and covered by the gates above; per-sub-phase reports are archived in `docs/phase-completion-archive/` (`phase-12.1-completion.md` … `phase-12.6-completion.md`, plus the correction reports)
 **Dependencies**: Phase 11 complete
 
-### Features for Future Releases
+### Delivered Features
 
 #### Multi-Language Support ✅ COMPLETE (Phase 12.2)
 - [x] Translate claim documents before extraction
@@ -855,10 +855,64 @@ This roadmap outlines the phased implementation of CASEFILE, an AI-powered insur
 - [x] Separation of duties & claimant view redaction (`to_claimant_view()`)
 - [x] Durable persistence & REST API (`decision_explanations`, migration `0012`, endpoints `/explain`)
 
-#### Active Learning
-- Capture human reviewer feedback
-- Fine-tune agents based on human corrections
-- Continuous improvement loop
+#### Active Learning ✅ COMPLETE
+- [x] Capture human reviewer feedback (`approval/feedback.py`, `POST /api/v1/approvals/{approval_id}/feedback`)
+- [x] Sanitise PII at write time and re-verify it at export (`evaluation/active_learning.py`)
+- [x] Export training exemplars to `CLAIM_SUPERVISOR` / `ADMIN` only (`GET /api/v1/feedback/export`)
+- [x] Reviewer agreement and drift metrics (`GET /api/v1/feedback/metrics`, `GET /api/v1/evaluations/active-learning/...`)
+- [x] Tests: `tests/unit/test_active_learning.py`, `tests/security/test_active_learning_security.py`
+
+> Fine-tuning is deliberately out of scope: the module produces sanitised
+exemplars and metrics. No agent weights are trained from them in this codebase.
+
+---
+
+## Phase 13: API Advanced Hardening ✅ COMPLETE
+
+**Duration**: 1 week
+**Status**: ✅ Complete
+**Dependencies**: Phase 7 (Security & Compliance)
+**Added**: after the roadmap was first published — this phase is not in the
+original 0–12 numbering (`docs/final-roadmap-audit.md` records it as an added
+row in its status table).
+
+A second, independent layer of controls at the API boundary, built on the
+assumption that the perimeter has already failed somewhere: a config file leaks,
+an attacker reaches the API directly, a hostile page is open in the operator's
+browser. Every control fails closed and records what it did.
+
+### Delivered
+- [x] Digest-only bearer tokens (`sha256:` digests) with constant-time comparison
+  and a full-scan lookup, so a stolen config yields no usable credential and no
+  timing oracle exists
+- [x] Progressive per-client authentication lockout (`429` + `Retry-After`,
+  doubling to a cap, cleared on success) shared through Redis across workers
+- [x] Bounded, redacted, SIEM-ready security event stream (auth failures, lockouts,
+  cross-origin denials, oversized requests, rate-limit trips)
+- [x] Cross-origin mutation guard on unsafe methods (`Origin` / `Sec-Fetch-Site`)
+- [x] `X-Request-ID` / `X-Correlation-ID` validation (`^[A-Za-z0-9._:-]{1,64}$`),
+  closing a log- and header-injection path
+- [x] Host allowlist via `TrustedHostMiddleware`, required in production
+- [x] Response hardening: strict CSP (`object-src`/`base-uri`/`frame-ancestors`/
+  `form-action`), COOP, CORP, `X-Frame-Options`, `nosniff`,
+  `Cache-Control: no-store, private` on `/api/`, `Server`/`X-Powered-By` stripped
+- [x] Fail-closed production validation: HSTS, host enforcement, no wildcard
+  hosts, no development header identity
+- [x] Operator surface: `casefile security posture|digest|verify|events`
+
+### Verification
+`tests/security/test_advanced_hardening.py` (25 tests) plus the existing
+security suite. Operations guidance is in
+[`advanced-security.md`](advanced-security.md), the control inventory is §1.16 of
+[`security-inventory.md`](security-inventory.md), and
+[`cybersecurity-concepts.md`](cybersecurity-concepts.md) maps each control to
+STRIDE, the OWASP Top 10, NIST CSF 2.0 and MITRE ATT&CK.
+
+### Residual risks
+If Redis is unavailable the lockout counters and event stream degrade to
+per-process state (recorded as `security.state_degraded`); the shared event
+stream is a bounded buffer, so `security_event_log_path` must be forwarded to a
+collector for retention.
 
 ---
 
@@ -942,15 +996,40 @@ This roadmap outlines the phased implementation of CASEFILE, an AI-powered insur
 
 ## Conclusion
 
-CASEFILE follows a structured 12-phase roadmap from architecture design to production deployment and optimization. Each phase builds on the previous, with clear deliverables and success criteria. The roadmap prioritizes:
+CASEFILE follows a structured roadmap from architecture design to advanced
+features. Each phase builds on the previous, with clear deliverables and success
+criteria. The roadmap prioritizes:
 
-1. **Solid foundation**: Phase 0-1 establish architecture and infrastructure
-2. **Core functionality**: Phase 2-4 implement agents, budget, checkpoints
-3. **Quality assurance**: Phase 5-7 evaluation, observability, security
-4. **Production readiness**: Phase 8-10 hardening, real tools, approval UI
-5. **Optimization**: Phase 11-12 cost, latency, scaling, advanced features
+1. **Solid foundation**: Phase 0–1 establish architecture and infrastructure
+2. **Core functionality**: Phase 2–4 implement agents, budget, checkpoints
+3. **Quality assurance**: Phase 5–7 evaluation, observability, security
+4. **Production readiness**: Phase 8–10 hardening, real tools, approval UI
+5. **Advanced features**: Phase 11–12 evaluation workstream and advanced features
+   (translation, ML fraud, counter-offers, explainability, batch/disaster,
+   active learning)
+6. **API hardening**: Phase 13, added after first publication
 
-**Current Status**: Phases 0-8 complete (evaluation delivered as Phase 11 workstream, observability as Phase 10 workstream per completion reports). Phase 9 external APIs, Phase 10 dashboard UI, Phase 11 optimization, Phase 12 advanced features remain future.
+**Current Status**: ✅ Phases 0–13 complete. What each phase delivered, and where
+it deviates from the original plan, is recorded in its section above and in the
+archived completion reports.
+
+### Remaining work
+
+The roadmap has no open feature phase. The work that stands between this
+codebase and a real deployment is integration and operations, not features:
+
+| Item | State |
+|------|-------|
+| Real vendor endpoints (policy, repair cost, claim history, fraud, translation) | Adapter protocols and resilient HTTP client exist; no vendor is connected |
+| Cloud deployment (ECS/K8s, ALB, managed database) | Not started — Docker build and local Compose only |
+| Observability dashboards & alerting (Datadog/PagerDuty) | Traces export to OTel/Jaeger; no dashboards or alerts configured |
+| Load testing and autoscaling | Not started; no throughput figure is claimed anywhere |
+| Runbook & incident response | Not written |
+| Penetration test | Controls implemented and tested; no third-party report |
+| Cost/latency optimization, prompt optimization, model A/B tests | Never started (Phase 11 reframed to evaluation) |
+
+Test counts, coverage and the CI gate that enforces them are in the
+[README](../README.md#quality-gates-).
 
 ---
 

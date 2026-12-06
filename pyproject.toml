@@ -200,11 +200,10 @@ omit = [
 # Coverage gate. Enforced in CI on the union of the unit, integration and
 # security suites (each job writes its own data file and a `coverage` job
 # combines them) -- never on a single suite, which would be meaningless: the
-# unit suite alone sits at 74.97%.
-# Baseline on that union: 86.32% (15,166 statements, 2,074 missed). The floor
-# sits below it for headroom on platform-specific lines; raise it as coverage
-# improves. The whole local suite (which also runs the 415 unit tests CI does
-# not select) is at 89.66%.
+# unit suite alone sits at 82%.
+# Baseline on that union (2026-12-06): 89.5% (15,189 statements, 1,601 missed).
+# The floor sits below it for headroom on platform-specific lines; raise it as
+# coverage improves.
 # Use `--cov-fail-under=0` (or `--no-cov`) for partial/targeted runs.
 fail_under = 85
 exclude_lines = [

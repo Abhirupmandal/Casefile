@@ -1,5 +1,14 @@
 # CASEFILE — Final Roadmap Audit
 
+> **Status: historical snapshot, partly superseded (refreshed 2026-12-06).**
+> Section 1 describes the working tree on 2026-11-07, when Phase 12 had not
+> started and 23 files were uncommitted. That work is now committed and pushed,
+> Phases 12.1–12.6 and Phase 13 are complete, and the suite stands at 1373
+> tests. Sections 2, 3, 7, 8, 9, 11 and 12 below were updated on 2026-12-06 to
+> match the repository; section 1 is kept as the record of that day. For the
+> authoritative phase list see [`roadmap.md`](roadmap.md); for current test
+> counts and the CI gate see [`../README.md`](../README.md#quality-gates-).
+
 **Audit Date**: 2026-11-07  
 **Branch**: `main`  
 **HEAD**: `85739af docs: add Apache 2.0 license and update project metadata`  
@@ -119,7 +128,8 @@ The **only** transition to `WorkflowState.APPROVED` is:
 | 10 | Human Approval UI / Observability & Traceability | ✅ COMPLETE (reframed) | `phase-10-completion.md` | PASS | OTel package (29 acceptance criteria A–AC, 7 e2e scenarios), 466 tests; dashboard UI deferred |
 | 11 | Optimization & Scaling / Evaluation & Failure Injection | ✅ COMPLETE (reframed) | `phase-11-completion.md` | PASS | Evaluation harness (16 invariants A–P, G01–G15), failure injection, CLI, 620 tests |
 | — | Optimization & Scaling Safety Audit | ✅ VERIFIED | `optimization-scaling-completion.md` | PASS | AUTO_APPROVED eliminated, HITL preserved, 22 safety tests |
-| 12 | Advanced Features | 🔜 Future | *(none)* | — | Not started |
+| 12 | Advanced Features | ✅ COMPLETE | `phase-12.1 … 12.6-completion.md` | PASS | Translation (12.2), ML fraud (12.3), partial approval & counter-offers (12.1/12.4), explainability (12.5), batch & disaster orchestration (12.6), active learning |
+| 13 | API Advanced Hardening | ✅ COMPLETE | `advanced-security.md`, `security-inventory.md` §1.16 | PASS | Digest-only tokens, progressive auth lockout, security event stream, origin guard, identifier validation, host allowlist, response hardening, 25 tests |
 
 ### Phase Numbering Notes
 
@@ -227,35 +237,45 @@ The roadmap defines 13 phases (0–12). Phases 10 and 11 were **reframed** durin
 
 | Metric | Count |
 |--------|-------|
-| **Total phases in roadmap** | 13 (Phase 0–12) |
-| **Phases COMPLETE (gate PASS)** | 12 (Phase 0–11) |
-| **Phases NOT STARTED** | 1 (Phase 12: Advanced Features) |
+| **Total phases in roadmap** | 13 (Phase 0–12), plus Phase 13 added after first publication |
+| **Phases COMPLETE (gate PASS)** | 14 (Phases 0–13) |
+| **Phases NOT STARTED** | 0 |
 | **Phases BLOCKED** | 0 |
-| **Completion documents** | 12 (Phases 0, 2–11, plus Optimization & Scaling) |
+| **Completion documents** | 17 completion reports in `docs/phase-completion-archive/`, plus the Phase 12 plan and three correction reports (21 files) |
 | **Missing completion doc** | Phase 1 (no `phase-1-completion.md`, but deliverables exist) |
 
 ---
 
 ## 8. Remaining Work
 
-### Phase 12: Advanced Features (NOT STARTED)
+### Phase 12: Advanced Features (COMPLETE)
 
-Per the roadmap, Phase 12 is an **ongoing** phase with no fixed duration. It depends on Phase 11 completion. Features include:
+Delivered across sub-phases 12.1–12.6; per-sub-phase evidence is in `docs/phase-completion-archive/`:
 
-1. Multi-language support (document translation)
-2. Advanced fraud detection (ML models, external databases)
-3. Partial approval (counter-offers)
-4. Batch processing (disaster scenarios)
-5. Explainability (human-readable decision explanations, counterfactuals)
-6. Active learning (human reviewer feedback → agent fine-tuning)
+1. Multi-language support (document translation) — 12.2
+2. Advanced fraud detection (ML scoring, external fraud databases) — 12.3
+3. Partial approval and counter-offers — 12.1 / 12.4
+4. Batch processing and disaster/catastrophe orchestration — 12.6
+5. Explainability (decision explanations, factor contributions, counterfactuals) — 12.5
+6. Active learning (feedback capture, PII sanitisation at write and export, exemplar export, agreement/drift metrics) — the feedback loop is implemented; no agent weights are trained
+
+### Phase 13: API Advanced Hardening (COMPLETE)
+
+A second layer of API-boundary controls, added after this audit: digest-only
+bearer tokens with constant-time full-scan lookup, progressive authentication
+lockout, a bounded and redacted security event stream, cross-origin mutation
+guard, correlation-identifier validation, host allowlist and response hardening.
+Verified by `tests/security/test_advanced_hardening.py` (25 tests); see
+[`advanced-security.md`](advanced-security.md) and [`roadmap.md`](roadmap.md).
 
 ### Deferred Production Items (Cross-Phase)
 
-The following production-grade items are deferred across multiple phases and would need to be addressed before a real-world deployment:
+No feature phase is open. These production-grade items remain and would need to
+be addressed before a real-world deployment:
 
 1. **Real external API integration** — adapter protocols exist, but no actual insurance industry API endpoints are connected
-2. **Approval dashboard UI** — backend service complete, frontend not built
-3. **Production cloud deployment** — Docker Compose works locally, no ECS/K8s/ALB
+2. **Approval UI follow-through** — the Operations Console now ships the approval queue and decision flow; SSO for the console and operator training are not delivered
+3. **Production cloud deployment** — a Docker image builds and Compose works locally; no ECS/K8s/ALB
 4. **Observability dashboards & alerting** — OTel traces export to Jaeger, no Datadog/PagerDuty
 5. **Load testing** — no sustained throughput verification
 6. **Runbook & incident response** — not created
@@ -265,13 +285,16 @@ The following production-grade items are deferred across multiple phases and wou
 
 ## 9. Implementation Prompts Remaining
 
-| Item | Estimated Prompts |
+| Item | Remaining Prompts |
 |------|-------------------|
-| Phase 12: Advanced Features (6 feature groups) | 6–12 |
+| Phase 12: Advanced Features (6 feature groups) | 0 — delivered across 12.1–12.6, plus active learning |
+| Phase 13: API Advanced Hardening | 0 — delivered |
 | Deferred production items (7 items) | 7–14 |
-| **Total estimated** | **13–26** |
+| **Total estimated** | **7–14** |
 
-> **Note**: Phase 12 is marked "Ongoing" in the roadmap with no fixed scope boundary. The deferred production items span multiple phases and may not all be required depending on deployment context.
+> **Note**: With Phases 0–13 complete, the remaining work is integration and
+> operations. The deferred production items span multiple phases and may not all
+> be required depending on deployment context.
 
 ---
 
@@ -306,7 +329,7 @@ No combination of triggers, agents, supervisors, tools, policies, or system even
 |------|----------|--------|
 | Automated approval bypass | Critical | ✅ **MITIGATED** — `AUTO_APPROVED` eliminated, HITL preserved |
 | Credentials in repository | Critical | ✅ **CLEAN** — `SecretStr` everywhere, `.env` gitignored |
-| Uncommitted work loss | Medium | ⚠️ 16 modified + 7 untracked files not committed |
+| Uncommitted work loss | Medium | ✅ **RESOLVED** — the 16 modified + 7 untracked files were committed and pushed; `main` has moved well past `85739af` |
 | No Phase 1 completion doc | Low | Informational — deliverables exist, just undocumented |
 | Trailing whitespace in `phase-8-completion.md` | Low | Markdown formatting — not a defect |
 
@@ -314,11 +337,14 @@ No combination of triggers, agents, supervisors, tools, policies, or system even
 
 ## 12. Conclusion
 
-CASEFILE has completed **12 of 13 planned phases** (Phase 0–11), with all gates passing. The only remaining phase is **Phase 12: Advanced Features**, which is defined as an ongoing/future phase with no fixed deadline.
+CASEFILE has completed **every planned phase**: Phase 0–11, Phase 12 across sub-phases 12.1–12.6, and Phase 13 (API advanced hardening), with all gates passing. No feature phase is open. What remains is production integration and operations — real vendor endpoints, cloud deployment, dashboards and alerting, load testing, a runbook and a penetration test — listed in §8 and in [`roadmap.md`](roadmap.md#remaining-work).
 
 The critical **Optimization & Scaling Safety Audit** has been completed and verified — the automated approval vulnerability has been eliminated, and all final claim approvals must pass through `HUMAN_APPROVAL` with an authorized human decision.
 
-The repository has 16 modified files and 7 untracked additions representing Phase 9, Optimization & Scaling, and safety audit work. **No commits or pushes have been made** since the baseline commit `85739af`.
+The 16 modified files and 7 untracked additions that existed at the time of this
+audit (2026-11-07) were subsequently committed and pushed; this document is kept
+as the record of that day, with the phase and risk sections refreshed on
+2026-12-06.
 
 ---
 
