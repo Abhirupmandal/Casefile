@@ -257,6 +257,11 @@ class TestActiveLearningExporterAndDrift:
         assert empty.agreement_rate == 1.0
         assert empty.drift_detected is False
 
+        # The decision must be provably after the request: HumanApproval defaults
+        # requested_at to "now" during construction, which on a microsecond clock
+        # would otherwise land after a decided_at captured on the line above.
+        decided_at = datetime.now(UTC)
+        requested_at = decided_at - timedelta(minutes=5)
         approvals = [
             HumanApproval(
                 workflow_run_id=uuid4(),
@@ -265,7 +270,8 @@ class TestActiveLearningExporterAndDrift:
                 approver_id="adj-1",
                 approver_name="Adjuster One",
                 approver_role="CLAIM_REVIEWER",
-                decided_at=datetime.now(UTC),
+                requested_at=requested_at,
+                decided_at=decided_at,
                 is_override=False,
             ),
             HumanApproval(
@@ -275,7 +281,8 @@ class TestActiveLearningExporterAndDrift:
                 approver_id="adj-1",
                 approver_name="Adjuster One",
                 approver_role="CLAIM_REVIEWER",
-                decided_at=datetime.now(UTC),
+                requested_at=requested_at,
+                decided_at=decided_at,
                 is_override=True,
                 override_justification="Fraud missed by agent",
             ),
