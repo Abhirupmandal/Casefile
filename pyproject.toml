@@ -46,7 +46,7 @@ fastapi = ">=0.115.0"
 uvicorn = ">=0.30.0"
 
 # Utilities
-python-dotenv = "^1.0"
+python-dotenv = "^1.2"
 tenacity = "^9.2"
 click = "^8.1"
 
