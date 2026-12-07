@@ -216,6 +216,19 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     needs: quality
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_DB: casefile
+          POSTGRES_USER: casefile
+          POSTGRES_PASSWORD: casefile
+        ports: [5432:5432]
+        options: >-
+          --health-cmd pg_isready --health-interval 10s --health-timeout 5s --health-retries 5
+    env:
+      # The service publishes its port on the runner, so the job reaches it on loopback.
+      POSTGRES_HOST: localhost
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
@@ -241,6 +254,10 @@ jobs:
 
       - name: Install dependencies
         run: poetry install --no-interaction
+
+      - name: Set database URL
+        run: |
+          echo "CASEFILE_DATABASE_URL=postgresql+psycopg2://casefile:casefile@${POSTGRES_HOST}:5432/casefile" >> "$GITHUB_ENV"
 
       - name: Run integration tests
         run: |

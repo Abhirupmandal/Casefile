@@ -264,21 +264,31 @@ def test_multilingual_claim_fraud_integration(
 
 
 def test_alembic_migration_0010_upgrade_and_downgrade() -> None:
-    """Alembic revision 0010 upgrades, verifies fraud_assessments, and downgrades cleanly."""
+    """Alembic revision 0010 upgrades, verifies fraud_assessments, and downgrades cleanly.
+
+    ``migrations/env.py`` prefers ``CASEFILE_DATABASE_URL`` over the config's
+    ``sqlalchemy.url``, so the environment is pinned to this test's own file:
+    otherwise the upgrade migrates the configured database (dropping tables on
+    the downgrade) while the assertions inspect an empty temp file.
+    """
+    from unittest import mock
+
     from alembic import command
     from alembic.config import Config
 
     with tempfile.NamedTemporaryFile(suffix=".db", delete=False) as tf:
         db_path = tf.name
+    database_url = f"sqlite:///{db_path}"
 
     try:
         alembic_cfg = Config("alembic.ini")
-        alembic_cfg.set_main_option("sqlalchemy.url", f"sqlite:///{db_path}")
+        alembic_cfg.set_main_option("sqlalchemy.url", database_url)
 
-        # Upgrade to head (0010)
-        command.upgrade(alembic_cfg, "head")
+        with mock.patch.dict(os.environ, {"CASEFILE_DATABASE_URL": database_url}):
+            # Upgrade to head
+            command.upgrade(alembic_cfg, "head")
 
-        engine = create_engine(f"sqlite:///{db_path}")
+        engine = create_engine(database_url)
         inspector = inspect(engine)
         assert "fraud_assessments" in inspector.get_table_names()
         fraud_cols = {c["name"] for c in inspector.get_columns("fraud_assessments")}
@@ -289,15 +299,17 @@ def test_alembic_migration_0010_upgrade_and_downgrade() -> None:
         assert "requires_human_scrutiny" in fraud_cols
 
         # Downgrade to 0009
-        command.downgrade(alembic_cfg, "0009_phase12_advanced_features")
+        with mock.patch.dict(os.environ, {"CASEFILE_DATABASE_URL": database_url}):
+            command.downgrade(alembic_cfg, "0009_phase12_advanced_features")
 
         inspector = inspect(engine)
         assert "fraud_assessments" not in inspector.get_table_names()
         # Verify 0009 tables still exist
         assert "batches" in inspector.get_table_names()
 
-        # Upgrade back to head (0010)
-        command.upgrade(alembic_cfg, "head")
+        # Upgrade back to head
+        with mock.patch.dict(os.environ, {"CASEFILE_DATABASE_URL": database_url}):
+            command.upgrade(alembic_cfg, "head")
         inspector = inspect(engine)
         assert "fraud_assessments" in inspector.get_table_names()
         engine.dispose()

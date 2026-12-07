@@ -246,7 +246,10 @@ class TestMigrationsAndIndexes:
         from alembic import command
         from alembic.config import Config
 
-        database_url = os.environ.get("CASEFILE_DATABASE_URL", f"sqlite:///{tmp_path / 'mig.db'}")
+        # A fresh database is this test's own file: running the upgrade against
+        # the configured database would collide with tables that other tests
+        # already created via init_db(), so the environment is pinned to this URL.
+        database_url = f"sqlite:///{tmp_path / 'mig.db'}"
         repo_root = Path(__file__).resolve().parents[2]
         cfg = Config(str(repo_root / "alembic.ini"))
         cfg.set_main_option("sqlalchemy.url", database_url)
@@ -324,31 +327,31 @@ class TestTrustBoundaries:
         assert source.priors_for_customer("CUST-SYN-001") == []
 
     def test_no_secrets_persisted(self, tmp_path: Path) -> None:
-        import sqlite3
+        from sqlalchemy import text
 
-        database_url = os.environ.get(
-            "CASEFILE_DATABASE_URL", f"sqlite:///{tmp_path / 'secrets.db'}"
-        )
-        db_path = tmp_path / "secrets.db"
+        # Inspect the database the rest of the suite writes to, whatever it is:
+        # a hardcoded file path silently reads an empty database whenever
+        # CASEFILE_DATABASE_URL points somewhere else (CI, PostgreSQL).
+        database_url = _database_url(tmp_path)
         engine = get_engine(database_url)
         init_db(engine)
         factory = get_session_factory(engine)
         with UnitOfWork(factory) as uow:
             seed_synthetic_dataset(uow)
-        conn = sqlite3.connect(db_path if not database_url.startswith("postgres") else "/dev/null")
         try:
-            dump = "\n".join(
-                str(row)
-                for table in (
-                    "claims",
-                    "policies",
-                    "prior_claims",
-                    "agent_executions",
-                    "human_approvals",
-                )
-                for row in conn.execute(f"SELECT * FROM {table}")
-            ).lower()
+            with engine.connect() as conn:
+                dump = "\n".join(
+                    str(tuple(row))
+                    for table in (
+                        "claims",
+                        "policies",
+                        "prior_claims",
+                        "agent_executions",
+                        "human_approvals",
+                    )
+                    for row in conn.execute(text(f"SELECT * FROM {table}"))
+                ).lower()
         finally:
-            conn.close()
+            engine.dispose()
         for token in ("sk-", "api_key", "apikey", "password", "secret"):
             assert token not in dump, token
