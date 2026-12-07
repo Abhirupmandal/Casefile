@@ -417,19 +417,19 @@ jobs:
         run: poetry install --no-interaction
 
       - name: Download unit coverage data
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: coverage-data-unit
           path: cov/unit
 
       - name: Download integration coverage data
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: coverage-data-integration
           path: cov/integration
 
       - name: Download security coverage data
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: coverage-data-security
           path: cov/security
