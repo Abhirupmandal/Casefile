@@ -78,6 +78,7 @@ setuptools = ">=84.1"
 # Type stubs
 types-redis = "^4.6"
 types-pyyaml = "^6.0"
+psycopg2-binary = "^2.9.13"
 
 [tool.poetry.scripts]
 casefile = "casefile.cli:main"
