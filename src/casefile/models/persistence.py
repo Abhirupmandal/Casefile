@@ -371,7 +371,7 @@ class CheckpointRow(Base):
     checkpoint_id: Mapped[str] = mapped_column(String(36), primary_key=True)
     workflow_run_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
     claim_id: Mapped[str] = mapped_column(String(36), nullable=False)
-    execution_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    execution_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     sequence_no: Mapped[int] = mapped_column(Integer, nullable=False)
     parent_checkpoint_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     state: Mapped[str] = mapped_column(String(32), nullable=False)
@@ -401,10 +401,11 @@ class IdempotencyRecord(Base):
 
     idempotency_key: Mapped[str] = mapped_column(String(160), primary_key=True)
     workflow_run_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
-    execution_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    execution_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     sequence_no: Mapped[int] = mapped_column(Integer, nullable=False)
     result_kind: Mapped[str] = mapped_column(String(32), nullable=False)
     result_ref: Mapped[str] = mapped_column(String(64), nullable=False)
+    response_data: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=_utcnow)
 
 

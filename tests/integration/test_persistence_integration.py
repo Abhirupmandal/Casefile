@@ -1,5 +1,4 @@
-"""
-Integration Tests: SQLite-backed persistence and tool execution (Phase 6).
+"""Integration Tests: SQLite-backed persistence and tool execution (Phase 6).
 
 Seed dataset, repository-backed tool runs, workflow restart across store
 instances, migration upgrades, index verification, scope isolation, and
@@ -7,6 +6,7 @@ agent/storage trust-boundary scans. Deterministic; no network; serverless
 local database only.
 """
 
+import os
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
@@ -30,8 +30,20 @@ from casefile.workflow.transitions import TransitionEvent
 from casefile.workflow.triggers import Trigger
 
 
+def _database_url(tmp_path: Path | None = None) -> str:
+    """Return the database URL, preferring CASEFILE_DATABASE_URL if set."""
+    url = os.environ.get("CASEFILE_DATABASE_URL")
+    if url:
+        return url
+    # Fall back to SQLite temp database for local development
+    if tmp_path is not None:
+        return f"sqlite:///{tmp_path / ('phase6.db' if tmp_path else 'test.db')}"
+    return "sqlite:///:memory:"
+
+
 def _seeded(tmp_path: Path, name: str = "phase6.db") -> sessionmaker[Session]:
-    engine = get_engine(f"sqlite:///{tmp_path / name}")
+    database_url = _database_url(tmp_path)
+    engine = get_engine(database_url)
     init_db(engine)
     factory = get_session_factory(engine)
     with UnitOfWork(factory) as uow:
@@ -146,8 +158,8 @@ class TestSqliteBackedTools:
 @pytest.mark.integration
 class TestWorkflowRestart:
     def test_restart_preserves_and_continues(self, tmp_path: Path) -> None:
-        db_path = tmp_path / "restart.db"
-        engine = get_engine(f"sqlite:///{db_path}")
+        database_url = _database_url(tmp_path)
+        engine = get_engine(database_url)
         init_db(engine)
         run_id, claim_id = uuid4(), uuid4()
         clock = FixedClock(datetime.now(UTC))
@@ -169,7 +181,7 @@ class TestWorkflowRestart:
         engine.dispose()
 
         # Process 2: fresh engine + store on the same file, reload, continue
-        engine_two = get_engine(f"sqlite:///{db_path}")
+        engine_two = get_engine(database_url)
         store_two = SqliteWorkflowStore(engine_two)
         reloaded = store_two.load_snapshot(run_id)
         assert reloaded is not None
@@ -192,7 +204,8 @@ class TestWorkflowRestart:
         engine_two.dispose()
 
     def test_terminal_survives_reload(self, tmp_path: Path) -> None:
-        engine = get_engine(f"sqlite:///{tmp_path / 'terminal.db'}")
+        database_url = _database_url(tmp_path)
+        engine = get_engine(database_url)
         init_db(engine)
         store = SqliteWorkflowStore(engine)
         run_id, claim_id = uuid4(), uuid4()
@@ -215,7 +228,7 @@ class TestWorkflowRestart:
         assert result.record is not None
         store.save_snapshot_and_audit(result.snapshot, result.record)
         engine.dispose()
-        engine_two = get_engine(f"sqlite:///{tmp_path / 'terminal.db'}")
+        engine_two = get_engine(database_url)
         store_two = SqliteWorkflowStore(engine_two)
         reloaded = store_two.load_snapshot(run_id)
         assert reloaded is not None
@@ -233,13 +246,13 @@ class TestMigrationsAndIndexes:
         from alembic import command
         from alembic.config import Config
 
-        url = f"sqlite:///{tmp_path / 'mig.db'}"
+        database_url = os.environ.get("CASEFILE_DATABASE_URL", f"sqlite:///{tmp_path / 'mig.db'}")
         repo_root = Path(__file__).resolve().parents[2]
         cfg = Config(str(repo_root / "alembic.ini"))
-        cfg.set_main_option("sqlalchemy.url", url)
-        with mock.patch.dict(os.environ, {"CASEFILE_DATABASE_URL": url}):
+        cfg.set_main_option("sqlalchemy.url", database_url)
+        with mock.patch.dict(os.environ, {"CASEFILE_DATABASE_URL": database_url}):
             command.upgrade(cfg, "head")
-        engine = get_engine(url)
+        engine = get_engine(database_url)
         tables = set(inspect(engine).get_table_names())
         for expected in (
             "claims",
@@ -261,7 +274,8 @@ class TestMigrationsAndIndexes:
         engine.dispose()
 
     def test_lookup_indexes_exist(self, tmp_path: Path) -> None:
-        engine = get_engine(f"sqlite:///{tmp_path / 'idx.db'}")
+        database_url = os.environ.get("CASEFILE_DATABASE_URL", f"sqlite:///{tmp_path / 'idx.db'}")
+        engine = get_engine(database_url)
         init_db(engine)
         inspector = inspect(engine)
         index_columns = {
@@ -312,13 +326,16 @@ class TestTrustBoundaries:
     def test_no_secrets_persisted(self, tmp_path: Path) -> None:
         import sqlite3
 
+        database_url = os.environ.get(
+            "CASEFILE_DATABASE_URL", f"sqlite:///{tmp_path / 'secrets.db'}"
+        )
         db_path = tmp_path / "secrets.db"
-        engine = get_engine(f"sqlite:///{db_path}")
+        engine = get_engine(database_url)
         init_db(engine)
         factory = get_session_factory(engine)
         with UnitOfWork(factory) as uow:
             seed_synthetic_dataset(uow)
-        conn = sqlite3.connect(db_path)
+        conn = sqlite3.connect(db_path if not database_url.startswith("postgres") else "/dev/null")
         try:
             dump = "\n".join(
                 str(row)

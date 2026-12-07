@@ -16,7 +16,6 @@ from __future__ import annotations
 from typing import Any
 
 _EXPORTS: dict[str, str] = {
-    "DuplicateClaimError": "casefile.checkpoint.ledger",
     "IdempotencyLedger": "casefile.checkpoint.ledger",
     "ApplicationVersion": "casefile.checkpoint.model",
     "APPLICATION_VERSION": "casefile.checkpoint.model",

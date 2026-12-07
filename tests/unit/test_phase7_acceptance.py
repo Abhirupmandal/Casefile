@@ -43,6 +43,7 @@ from pathlib import Path
 from uuid import uuid4
 
 import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from sqlalchemy import Engine
 from sqlalchemy.orm import Session
@@ -50,7 +51,6 @@ from sqlalchemy.orm import Session
 from casefile.api.app import create_app
 from casefile.api.auth import DevAuthProvider, set_auth_provider
 from casefile.api.dependencies import set_api_service
-from casefile.api.idempotency import IdempotencyStore, set_idempotency_store
 from casefile.api.rate_limit import InMemoryRateLimiter, set_rate_limiter
 from casefile.api.service import ApiService
 from casefile.budget.envelope import BudgetEnvelope
@@ -89,8 +89,7 @@ def api_service(test_engine: Engine) -> ApiService:
 
 @pytest.fixture
 def client(test_engine: Engine, api_service: ApiService) -> Iterator[TestClient]:
-    # Reset stores
-    set_idempotency_store(IdempotencyStore())
+    # Reset rate limiter
     set_rate_limiter(InMemoryRateLimiter())
     set_auth_provider(DevAuthProvider())
 
@@ -1216,3 +1215,73 @@ def test_category_ad_no_fabricated_operational_constants() -> None:
                     findings.append(f"line {keyword.value.lineno}: {keyword.arg}=<literal>")
 
     assert not findings, "fabricated operational metrics: " + "; ".join(findings)
+
+
+# ======================================================================
+# Category S: Cross-Replica Idempotency (Phase 7 �16)
+# ======================================================================
+def test_category_s_cross_replica_idempotency(test_engine) -> None:
+    """S: Two API instances (using the same PostgreSQL engine) share idempotency state.
+    The PostgreSQL-backed IdempotencyStore prevents double-accept of the same claim.
+    """
+    from casefile.api.idempotency import IdempotencyStore
+
+    # Create two store instances with the same engine (simulating two API replicas)
+    store1 = IdempotencyStore(test_engine)
+    store2 = IdempotencyStore(test_engine)
+
+    # Payload for the claim
+    payload = {
+        "policy_id": "POL-XID",
+        "claimant_name": "Cross-Replica Test",
+        "incident_date": "2026-04-25",
+        "claim_amount": "500.00",
+        "description": "Cross-replica idempotency test",
+    }
+
+    # First claim should succeed
+    claimed1 = store1._ledger.claim(
+        idempotency_key="cross-replica-key-001",
+        workflow_run_id=str(uuid4()),
+        execution_id=None,
+        sequence_no=0,
+        result_kind="idempotency",
+        result_ref=store1.compute_hash(payload),
+    )
+    assert claimed1 is True, "First claim should succeed"
+
+    # Second claim with same key should fail (duplicate)
+    claimed2 = store1._ledger.claim(
+        idempotency_key="cross-replica-key-001",
+        workflow_run_id=str(uuid4()),
+        execution_id=None,
+        sequence_no=0,
+        result_kind="idempotency",
+        result_ref=store1.compute_hash(payload),
+    )
+    assert claimed2 is False, "Second claim with same key should fail (duplicate)"
+
+    # Verify store2 also sees the key as claimed (cross-replica correctness)
+    claimed3 = store2._ledger.is_claimed("cross-replica-key-001")
+    assert claimed3 is True, "Store2 should see key as claimed via shared ledger"
+
+    # The public surface must replay the original response from a second
+    # replica, and reject a different payload against the same key.
+    replay_key = "cross-replica-key-002"
+    original = {
+        "workflow_run_id": "11111111-1111-4111-8111-111111111111",
+        "claim_id": "22222222-2222-4222-8222-222222222222",
+        "current_state": "HUMAN_APPROVAL",
+    }
+    store1.record(replay_key, payload, status_code=201, response_data=original)
+
+    replayed = store2.check(replay_key, payload)
+    assert replayed is not None, "Store2 should replay a key claimed by store1"
+    assert replayed.response_data == original
+
+    with pytest.raises(HTTPException) as conflict:
+        store2.check(replay_key, {**payload, "claim_amount": "9999.00"})
+    assert conflict.value.status_code == 409
+
+    # A different key on the second replica is still free.
+    assert store2.check("cross-replica-key-003", payload) is None

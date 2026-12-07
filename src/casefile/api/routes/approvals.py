@@ -92,9 +92,8 @@ def decide_approval(
         )
 
     # 2. Check idempotency
-    scope_key = f"approval:{approval_id}"
     if idempotency_key:
-        cached = idempotency_store.check(scope_key, idempotency_key, decision_req)
+        cached = idempotency_store.check(idempotency_key, decision_req)
         if cached is not None:
             return ApprovalDecisionResponse(**cached.response_data)
 
@@ -111,7 +110,6 @@ def decide_approval(
     # 4. Store idempotency record
     if idempotency_key:
         idempotency_store.record(
-            scope_key,
             idempotency_key,
             decision_req,
             status_code=status.HTTP_200_OK,

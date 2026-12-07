@@ -1,25 +1,29 @@
-"""
-Idempotency framework for mutation endpoints (Phase 7 §16).
+"""Idempotency framework for mutation endpoints (Phase 7 §16).
 
 Guarantees:
 - Re-executing an operation with an identical idempotency key returns the stored response.
 - Reusing an existing idempotency key with a DIFFERENT request payload raises an IDEMPOTENCY_CONFLICT (HTTP 409).
-- Thread-safe storage with in-memory implementation for Phase 7.
+- Durable storage in the shared idempotency ledger, so replicas agree on which keys are claimed.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
-import threading
 from typing import Any
 
 from fastapi import HTTPException, status
 from pydantic import BaseModel
 
+from casefile.checkpoint.ledger import IdempotencyLedger
+
 
 class CachedResponse(BaseModel):
-    """Cached response for an idempotent operation."""
+    """Cached response for an idempotent operation.
+
+    Holds the status code and response data returned from the original execution,
+    so that a replay with the same idempotency key returns an identical response.
+    """
 
     status_code: int
     response_data: dict[str, Any]
@@ -43,11 +47,18 @@ def validate_idempotency_key(key: str | None) -> None:
 
 
 class IdempotencyStore:
-    """Thread-safe in-memory idempotency store."""
+    """Ledger-backed idempotency store shared by every replica.
 
-    def __init__(self) -> None:
-        self._lock = threading.Lock()
-        self._records: dict[str, CachedResponse] = {}
+    Uses the idempotency_ledger table (Phase 7 §15) for durable, cross-replica
+    idempotency: the primary key makes the first claim atomic and the losing
+    claim raises a conflict instead of re-executing. Rows are not pruned
+    in-process; TTL_HOURS records the retention window enforced out of band.
+    """
+
+    TTL_HOURS: int = 72  # 3 days
+
+    def __init__(self, engine: Any) -> None:
+        self._ledger = IdempotencyLedger(engine)
 
     @staticmethod
     def compute_hash(payload: Any) -> str:
@@ -64,55 +75,79 @@ class IdempotencyStore:
             normalized = repr(payload)
         return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
 
-    def check(self, scope: str, key: str, payload: Any) -> CachedResponse | None:
-        """
-        Check if an idempotency key has been executed.
+    def check(self, key: str, payload: Any) -> CachedResponse | None:
+        """Check if an idempotency key has been executed.
+
         - If not seen: returns None.
-        - If seen with matching payload: returns the CachedResponse.
+        - If seen with matching payload: returns the CachedResponse with the
+          original stored response data.
         - If seen with conflicting payload: raises HTTP 409 IDEMPOTENCY_CONFLICT.
         """
         validate_idempotency_key(key)
-        store_key = f"{scope}:{key}"
         current_hash = self.compute_hash(payload)
 
-        with self._lock:
-            cached = self._records.get(store_key)
-            if cached is None:
-                return None
-
-            if cached.request_hash != current_hash:
-                raise HTTPException(
-                    status_code=status.HTTP_409_CONFLICT,
-                    detail=f"Idempotency conflict: key '{key}' was previously executed with a different request payload.",
-                )
-            return cached
+        row = self._ledger.lookup(key)
+        if row is None:
+            return None
+        if row["result_ref"] != current_hash:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=(
+                    f"Idempotency conflict: key '{key}' was previously executed "
+                    "with different payload."
+                ),
+            )
+        # Other ledger writers can claim the same table without retaining a
+        # response body; replaying nothing would silently return an empty 201.
+        stored = row["response_data"]
+        if stored is None:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=(
+                    f"Idempotency conflict: key '{key}' was previously claimed "
+                    "without a replayable response."
+                ),
+            )
+        return CachedResponse(
+            status_code=status.HTTP_201_CREATED,
+            response_data=json.loads(stored),
+            request_hash=current_hash,
+        )
 
     def record(
-        self, scope: str, key: str, payload: Any, status_code: int, response_data: dict[str, Any]
+        self, key: str, payload: Any, status_code: int, response_data: dict[str, Any]
     ) -> None:
         """Store the outcome of a successful idempotent execution."""
         validate_idempotency_key(key)
-        store_key = f"{scope}:{key}"
         current_hash = self.compute_hash(payload)
-        with self._lock:
-            self._records[store_key] = CachedResponse(
-                status_code=status_code,
-                response_data=response_data,
-                request_hash=current_hash,
+        claimed = self._ledger.claim(
+            idempotency_key=key,
+            workflow_run_id=str(response_data.get("workflow_run_id") or ""),
+            execution_id=(
+                str(response_data.get("correlation_id"))
+                if response_data.get("correlation_id")
+                else None
+            ),
+            sequence_no=0,
+            result_kind="idempotency",
+            result_ref=current_hash,
+            # Response models carry Decimal/UUID/date values that are not JSON
+            # native; serializing them as strings keeps them replayable and
+            # lossless (money never round-trips through a float).
+            response_data=json.dumps(response_data, default=str),
+        )
+        if not claimed:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Idempotency conflict: key '{key}' was previously executed.",
             )
 
-    def reset(self) -> None:
-        with self._lock:
-            self._records.clear()
 
+def get_idempotency_store(engine: Any) -> IdempotencyStore:
+    """Build a store bound to ``engine``.
 
-_GLOBAL_IDEMPOTENCY_STORE = IdempotencyStore()
-
-
-def get_idempotency_store() -> IdempotencyStore:
-    return _GLOBAL_IDEMPOTENCY_STORE
-
-
-def set_idempotency_store(store: IdempotencyStore) -> None:
-    global _GLOBAL_IDEMPOTENCY_STORE
-    _GLOBAL_IDEMPOTENCY_STORE = store
+    The running app registers its own instance through
+    ``casefile.api.dependencies.set_idempotency_store``; this factory is for
+    tests and one-off callers that hold an engine directly.
+    """
+    return IdempotencyStore(engine)

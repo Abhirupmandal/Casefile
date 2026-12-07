@@ -87,9 +87,8 @@ def create_counter_offer(
     idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
 ) -> CounterOfferItemResponse:
     """Create a new structured counter-offer for an open claim."""
-    scope_key = f"counter_offer_create:{claim_id}"
     if idempotency_key:
-        cached = idempotency_store.check(scope_key, idempotency_key, req)
+        cached = idempotency_store.check(idempotency_key, req)
         if cached is not None:
             return CounterOfferItemResponse(**cached.response_data)
 
@@ -101,7 +100,6 @@ def create_counter_offer(
 
     if idempotency_key:
         idempotency_store.record(
-            scope_key,
             idempotency_key,
             req,
             status_code=status.HTTP_201_CREATED,
@@ -172,9 +170,8 @@ def respond_to_counter_offer(
     """Submit an authenticated claimant response (ACCEPT, REJECT, or REQUEST_REVISION)."""
     _verify_claimant_access(claim_id, principal, service)
 
-    scope_key = f"counter_offer_respond:{offer_id}"
     if idempotency_key:
-        cached = idempotency_store.check(scope_key, idempotency_key, req)
+        cached = idempotency_store.check(idempotency_key, req)
         if cached is not None:
             return CounterOfferItemResponse(**cached.response_data)
 
@@ -187,7 +184,6 @@ def respond_to_counter_offer(
 
     if idempotency_key:
         idempotency_store.record(
-            scope_key,
             idempotency_key,
             req,
             status_code=status.HTTP_200_OK,

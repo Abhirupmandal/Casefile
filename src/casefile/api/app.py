@@ -1,5 +1,4 @@
-"""
-FastAPI Application Entry Point & Factory (Phase 7 §2, §3, §20).
+"""FastAPI Application Entry Point & Factory (Phase 7 §2, §3, §20).
 
 Creates and configures the CASEFILE REST API:
 - Explicit OpenAPI documentation with tags and security requirements
@@ -24,7 +23,7 @@ from pydantic import ValidationError
 from sqlalchemy import Engine
 
 from casefile.api.auth import Role
-from casefile.api.dependencies import set_api_service, set_config
+from casefile.api.dependencies import set_api_service, set_config, set_idempotency_store
 from casefile.api.errors import register_error_handlers
 from casefile.api.middleware import ObservabilityMiddleware
 from casefile.api.routes import (
@@ -146,6 +145,14 @@ def create_app(
     db_url = database_url or app_config.database.url
     service = ApiService(engine=engine, database_url=db_url)
     set_api_service(service)
+
+    # Idempotency claims live in the same durable ledger as the service's data,
+    # so replicas sharing that database agree on which keys are already claimed.
+    # Bind to the service's engine: create_app() may be called without one, and
+    # an unbound store cannot claim or replay anything.
+    from casefile.api.idempotency import IdempotencyStore
+
+    set_idempotency_store(IdempotencyStore(service.engine))
 
     from collections.abc import AsyncIterator
     from contextlib import asynccontextmanager

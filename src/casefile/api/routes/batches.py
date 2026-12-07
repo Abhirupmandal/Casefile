@@ -62,7 +62,7 @@ def submit_claims_batch(
 ) -> BatchStatusResponse:
     """Submit multiple claims as a single batch with failure isolation."""
     if idempotency_key:
-        cached = idempotency_store.check("batches", idempotency_key, batch_req)
+        cached = idempotency_store.check(idempotency_key, batch_req)
         if cached is not None:
             return BatchStatusResponse(**cached.response_data)
 
@@ -76,7 +76,6 @@ def submit_claims_batch(
 
     if idempotency_key:
         idempotency_store.record(
-            "batches",
             idempotency_key,
             batch_req,
             status_code=status.HTTP_201_CREATED,

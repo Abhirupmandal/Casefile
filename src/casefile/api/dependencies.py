@@ -1,5 +1,4 @@
-"""
-FastAPI Dependencies for CASEFILE API (Phase 7).
+"""FastAPI Dependencies for CASEFILE API (Phase 7).
 
 Provides dependency injection for:
 - ApiService instance
@@ -22,13 +21,14 @@ from casefile.api.auth import (
     require_permission,
     require_roles,
 )
-from casefile.api.idempotency import IdempotencyStore, get_idempotency_store
+from casefile.api.idempotency import IdempotencyStore
 from casefile.api.rate_limit import RateLimiter, get_rate_limiter
 from casefile.api.service import ApiService
 from casefile.config import AppConfig, load_config
 
 _GLOBAL_SERVICE: ApiService | None = None
 _GLOBAL_CONFIG: AppConfig | None = None
+_GLOBAL_IDEMPOTENCY_STORE = None
 
 
 def get_config() -> AppConfig:
@@ -56,6 +56,15 @@ def set_api_service(service: ApiService) -> None:
     _GLOBAL_SERVICE = service
 
 
+def set_idempotency_store(store: object) -> None:
+    global _GLOBAL_IDEMPOTENCY_STORE
+    _GLOBAL_IDEMPOTENCY_STORE = store
+
+
+def get_idempotency_store() -> object:
+    return _GLOBAL_IDEMPOTENCY_STORE
+
+
 def get_idempotency_key(
     idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
 ) -> str | None:
@@ -79,4 +88,5 @@ __all__ = [
     "require_roles",
     "set_api_service",
     "set_config",
+    "set_idempotency_store",
 ]

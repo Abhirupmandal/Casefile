@@ -52,11 +52,10 @@ def replay_workflow_endpoint(
     - Generates a distinct replay run identifier
     """
     req_body = replay_req or ReplayRequest()
-    scope_key = f"replay:{workflow_run_id}"
 
     # Check idempotency
     if idempotency_key:
-        cached = idempotency_store.check(scope_key, idempotency_key, req_body)
+        cached = idempotency_store.check(idempotency_key, req_body)
         if cached is not None:
             return ReplayResponse(**cached.response_data)
 
@@ -66,7 +65,6 @@ def replay_workflow_endpoint(
     # Store for idempotency
     if idempotency_key:
         idempotency_store.record(
-            scope_key,
             idempotency_key,
             req_body,
             status_code=status.HTTP_200_OK,

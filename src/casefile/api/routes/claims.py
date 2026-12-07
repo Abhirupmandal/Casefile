@@ -52,7 +52,7 @@ def submit_claim(
     """Submit a claim for automated orchestration intake. Enforces idempotency and rate limiting."""
     # Check idempotency
     if idempotency_key:
-        cached = idempotency_store.check("claims", idempotency_key, claim)
+        cached = idempotency_store.check(idempotency_key, claim)
         if cached is not None:
             return ClaimSubmissionResponse(**cached.response_data)
 
@@ -62,7 +62,6 @@ def submit_claim(
     # Store for idempotency
     if idempotency_key:
         idempotency_store.record(
-            "claims",
             idempotency_key,
             claim,
             status_code=status.HTTP_201_CREATED,
@@ -125,7 +124,7 @@ def submit_claims_batch(
 ) -> BatchStatusResponse:
     """Enroll and execute multiple claims in batch with shared disaster context and failure isolation."""
     if idempotency_key:
-        cached = idempotency_store.check("claims_batch", idempotency_key, batch_req)
+        cached = idempotency_store.check(idempotency_key, batch_req)
         if cached is not None:
             return BatchStatusResponse(**cached.response_data)
 
@@ -139,7 +138,6 @@ def submit_claims_batch(
 
     if idempotency_key:
         idempotency_store.record(
-            "claims_batch",
             idempotency_key,
             batch_req,
             status_code=status.HTTP_201_CREATED,

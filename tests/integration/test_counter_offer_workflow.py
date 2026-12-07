@@ -299,7 +299,7 @@ def test_counter_offer_api_idempotency() -> None:
     from casefile.api.routes.counter_offers import create_counter_offer
 
     svc = _make_api_service()
-    store = IdempotencyStore()
+    store = IdempotencyStore(svc.engine)
     reviewer = Principal(principal_id="rev-01", role=Role.CLAIM_REVIEWER)
 
     claim_res = svc.submit_claim(

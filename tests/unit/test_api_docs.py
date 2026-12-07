@@ -19,7 +19,6 @@ from sqlalchemy import Engine
 from casefile.api.app import create_app
 from casefile.api.auth import DevAuthProvider, set_auth_provider
 from casefile.api.dependencies import set_api_service
-from casefile.api.idempotency import IdempotencyStore, set_idempotency_store
 from casefile.api.rate_limit import InMemoryRateLimiter, set_rate_limiter
 from casefile.api.service import ApiService
 from casefile.models.persistence import get_engine, init_db
@@ -31,7 +30,6 @@ pytestmark = pytest.mark.unit
 def client(tmp_path: Path) -> Iterator[TestClient]:
     engine: Engine = get_engine(f"sqlite:///{tmp_path / 'docs.db'}")
     init_db(engine)
-    set_idempotency_store(IdempotencyStore())
     set_rate_limiter(InMemoryRateLimiter())
     set_auth_provider(DevAuthProvider())
 
