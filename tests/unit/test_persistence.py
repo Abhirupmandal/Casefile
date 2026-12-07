@@ -20,6 +20,7 @@ from sqlalchemy import create_engine, inspect
 from casefile.models.domain import ApprovalStatus
 from casefile.models.persistence import (
     AuditEventRecord,
+    Base,
     BudgetSnapshotRecord,
     ClaimRecord,
     HumanApprovalRecord,
@@ -200,3 +201,56 @@ class TestAlembicMigrations:
             "alembic_version",
         } <= tables
         engine.dispose()
+
+    def test_migrated_schema_matches_models(self, tmp_path: Path) -> None:
+        """``alembic upgrade head`` must leave a schema equal to the ORM models.
+
+        Fails on any drift in either direction — a column/table the models
+        declare but the migrations never create (the idempotency
+        ``response_data`` case), a column the migrations create and the models
+        dropped, index and unique-constraint differences, or nullability that
+        disagrees. Compare against the models, not a hand-written list, so a
+        model change that forgets a migration is caught by CI.
+        """
+        from alembic.autogenerate import compare_metadata
+        from alembic.migration import MigrationContext
+
+        url = _sqlite_url(tmp_path, "migrated_schema.db")
+        repo_root = Path(__file__).resolve().parents[2]
+        cfg = Config(str(repo_root / "alembic.ini"))
+        cfg.set_main_option("sqlalchemy.url", url)
+        with mock.patch.dict(os.environ, {"CASEFILE_DATABASE_URL": url}):
+            command.upgrade(cfg, "head")
+
+        engine = create_engine(url)
+        try:
+            with engine.connect() as connection:
+                context = MigrationContext.configure(connection)
+                diff = compare_metadata(context, Base.metadata)
+        finally:
+            engine.dispose()
+
+        assert diff == [], f"migrations drifted from models: {diff}"
+
+    def test_migrated_schema_replays_idempotent_request(self, tmp_path: Path) -> None:
+        """A migrated (not ``create_all``) database records and replays a response."""
+        from casefile.api.idempotency import IdempotencyStore
+
+        url = _sqlite_url(tmp_path, "migrated_replay.db")
+        repo_root = Path(__file__).resolve().parents[2]
+        cfg = Config(str(repo_root / "alembic.ini"))
+        cfg.set_main_option("sqlalchemy.url", url)
+        with mock.patch.dict(os.environ, {"CASEFILE_DATABASE_URL": url}):
+            command.upgrade(cfg, "head")
+
+        engine = get_engine(url)
+        try:
+            payload = {"claim_id": "CLAIM-1", "amount": Decimal("1250.00")}
+            original = {"claim_id": "CLAIM-1", "claim_amount": Decimal("1250.00")}
+            IdempotencyStore(engine).record("migrated-key", payload, 201, original)
+            replay = IdempotencyStore(engine).check("migrated-key", payload)
+        finally:
+            engine.dispose()
+
+        assert replay is not None
+        assert replay.response_data == {"claim_id": "CLAIM-1", "claim_amount": "1250.00"}
