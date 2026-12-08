@@ -264,7 +264,7 @@ class TestAcceptanceStoV:
     """S–V: exact metric set, cardinality, totals, unknown names."""
 
     def test_s_exact_metric_set(self) -> None:
-        assert len(METRIC_NAMES) == 16
+        assert len(METRIC_NAMES) == 19
         for name in (
             "casefile.workflow.runs",
             "casefile.workflow.duration",
@@ -282,6 +282,9 @@ class TestAcceptanceStoV:
             "casefile.budget.exhaustions",
             "casefile.approval.wait_duration",
             "casefile.approval.decisions",
+            "casefile.idempotency.replays",
+            "casefile.idempotency.conflicts",
+            "casefile.idempotency.pruned",
         ):
             assert name in METRIC_NAMES
 

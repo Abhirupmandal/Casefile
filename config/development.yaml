@@ -118,6 +118,12 @@ checkpointing:
   checkpoint_on_budget_threshold: true
   prune_after_completion: false  # Keep all checkpoints in dev
 
+# Idempotency Ledger Retention
+idempotency:
+  ttl_hours: 72             # Repeated keys replay within this window
+  prune_enabled: true
+  prune_interval_seconds: 3600  # Sweep expired claims hourly
+
 # Human Approval
 human_approval:
   enabled: true

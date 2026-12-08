@@ -406,7 +406,11 @@ class IdempotencyRecord(Base):
     result_kind: Mapped[str] = mapped_column(String(32), nullable=False)
     result_ref: Mapped[str] = mapped_column(String(64), nullable=False)
     response_data: Mapped[str | None] = mapped_column(Text, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=_utcnow)
+    # Indexed for the retention sweep: pruning selects the expired tail by
+    # ``created_at`` (migration 0014).
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime, nullable=False, default=_utcnow, index=True
+    )
 
 
 class ToolInvocationRecord(Base):

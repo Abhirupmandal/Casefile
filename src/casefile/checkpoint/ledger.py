@@ -65,6 +65,23 @@ class IdempotencyLedger:
         with self._sessions() as session:
             return session.get(IdempotencyRecord, idempotency_key) is not None
 
+    def prune(self, older_than: datetime) -> int:
+        """Delete claims created before ``older_than``; returns rows removed.
+
+        One statement over the ``created_at`` index, so a sweep never scans the
+        table and never blocks a claim beyond the delete itself. A key that is
+        pruned becomes claimable again — that is the point of retention: past
+        the window a retried request is a new request, not a replay.
+        """
+        with self._sessions() as session:
+            deleted = (
+                session.query(IdempotencyRecord)
+                .filter(IdempotencyRecord.created_at < older_than)
+                .delete(synchronize_session=False)
+            )
+            session.commit()
+            return int(deleted)
+
     def lookup(self, idempotency_key: str) -> dict[str, Any] | None:
         """Owner metadata for a claimed key, or None when free."""
         with self._sessions() as session:

@@ -45,6 +45,9 @@ METRIC_NAMES = (
     "casefile.budget.exhaustions",
     "casefile.approval.wait_duration",
     "casefile.approval.decisions",
+    "casefile.idempotency.replays",
+    "casefile.idempotency.conflicts",
+    "casefile.idempotency.pruned",
 )
 
 _COUNTERS = frozenset(
@@ -59,6 +62,9 @@ _COUNTERS = frozenset(
         "casefile.workflow.retries",
         "casefile.budget.exhaustions",
         "casefile.approval.decisions",
+        "casefile.idempotency.replays",
+        "casefile.idempotency.conflicts",
+        "casefile.idempotency.pruned",
     }
 )
 

@@ -11,8 +11,10 @@ Creates and configures the CASEFILE REST API:
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
+from contextlib import suppress
 from pathlib import Path
 
 from fastapi import FastAPI
@@ -152,20 +154,37 @@ def create_app(
     # an unbound store cannot claim or replay anything.
     from casefile.api.idempotency import IdempotencyStore
 
-    set_idempotency_store(IdempotencyStore(service.engine))
+    idempotency_store = IdempotencyStore(service.engine, ttl_hours=app_config.idempotency.ttl_hours)
+    set_idempotency_store(idempotency_store)
 
     from collections.abc import AsyncIterator
     from contextlib import asynccontextmanager
 
     @asynccontextmanager
     async def app_lifespan(app_instance: FastAPI) -> AsyncIterator[None]:
-        yield
-        # Graceful shutdown: cleanup database connection pools and flush telemetry
-        from casefile.api.dependencies import get_api_service
+        # Retention sweep for the idempotency ledger: without it the ledger
+        # grows one row per keyed mutation forever and TTL_HOURS is a comment.
+        prune_task: asyncio.Task[None] | None = None
+        if app_config.idempotency.prune_enabled:
+            from casefile.api.maintenance import IdempotencyPruner
 
-        svc = get_api_service()
-        if svc is not None:
-            svc.close()
+            prune_task = IdempotencyPruner(
+                idempotency_store,
+                interval_seconds=app_config.idempotency.prune_interval_seconds,
+            ).start()
+        try:
+            yield
+        finally:
+            if prune_task is not None:
+                prune_task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await prune_task
+            # Graceful shutdown: cleanup database connection pools and flush telemetry
+            from casefile.api.dependencies import get_api_service
+
+            svc = get_api_service()
+            if svc is not None:
+                svc.close()
 
     app = FastAPI(
         title="CASEFILE Adjudication Platform API",

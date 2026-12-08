@@ -117,6 +117,12 @@ checkpointing:
   checkpoint_on_budget_threshold: true
   prune_after_completion: true
 
+# Idempotency Ledger Retention
+idempotency:
+  ttl_hours: 72
+  prune_enabled: true  # Sleeps before the first sweep, so tests are unaffected
+  prune_interval_seconds: 3600
+
 # Human Approval
 human_approval:
   enabled: false

@@ -39,6 +39,14 @@ Mutation endpoints (`POST /api/v1/claims`, `POST /api/v1/approvals/{id}/decision
 - **Identical Key + Identical Payload**: Returns the cached response immediately without re-executing the operation.
 - **Identical Key + Conflicting Payload**: Returns structured `HTTP 409 Conflict` (`IDEMPOTENCY_CONFLICT`).
 
+Claims are retained for `idempotency.ttl_hours` (default 72h) and then deleted by a
+periodic sweep of the `idempotency_ledger` (`idempotency.prune_interval_seconds`,
+default hourly; `created_at` is indexed for it). A key older than the window is
+claimable again, so a retry after retention is a new request rather than a replay.
+The sweep is observable through the `casefile.idempotency.replays`,
+`casefile.idempotency.conflicts` (labelled by `reason`) and
+`casefile.idempotency.pruned` counters.
+
 ---
 
 ## Rate Limiting Abstraction

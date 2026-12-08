@@ -10,12 +10,18 @@ from __future__ import annotations
 
 import hashlib
 import json
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from fastapi import HTTPException, status
 from pydantic import BaseModel
 
 from casefile.checkpoint.ledger import IdempotencyLedger
+from casefile.observability.meters import CasefileMeters
+
+REPLAYS_METRIC = "casefile.idempotency.replays"
+CONFLICTS_METRIC = "casefile.idempotency.conflicts"
+PRUNED_METRIC = "casefile.idempotency.pruned"
 
 
 class CachedResponse(BaseModel):
@@ -51,14 +57,29 @@ class IdempotencyStore:
 
     Uses the idempotency_ledger table (Phase 7 §15) for durable, cross-replica
     idempotency: the primary key makes the first claim atomic and the losing
-    claim raises a conflict instead of re-executing. Rows are not pruned
-    in-process; TTL_HOURS records the retention window enforced out of band.
+    claim raises a conflict instead of re-executing.
+
+    ``TTL_HOURS`` is the retention window: a claim older than it is prunable by
+    ``prune_expired`` (run periodically by ``casefile.api.maintenance``), which
+    keeps the ledger bounded instead of growing one row per keyed mutation
+    forever. Replays, conflicts and pruned rows are counted on ``meters`` so
+    ledger growth and retention are observable.
     """
 
     TTL_HOURS: int = 72  # 3 days
 
-    def __init__(self, engine: Any) -> None:
+    def __init__(
+        self,
+        engine: Any,
+        *,
+        ttl_hours: int | None = None,
+        meters: CasefileMeters | None = None,
+    ) -> None:
         self._ledger = IdempotencyLedger(engine)
+        self.ttl_hours = self.TTL_HOURS if ttl_hours is None else ttl_hours
+        # In-memory counters by default (inspectable in tests and by callers);
+        # inject an OTel-backed CasefileMeters to export them.
+        self.meters = meters or CasefileMeters()
 
     @staticmethod
     def compute_hash(payload: Any) -> str:
@@ -90,6 +111,7 @@ class IdempotencyStore:
         if row is None:
             return None
         if row["result_ref"] != current_hash:
+            self.meters.record_counter(CONFLICTS_METRIC, 1.0, {"reason": "payload_mismatch"})
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail=(
@@ -101,6 +123,7 @@ class IdempotencyStore:
         # response body; replaying nothing would silently return an empty 201.
         stored = row["response_data"]
         if stored is None:
+            self.meters.record_counter(CONFLICTS_METRIC, 1.0, {"reason": "no_response_body"})
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail=(
@@ -108,6 +131,7 @@ class IdempotencyStore:
                     "without a replayable response."
                 ),
             )
+        self.meters.record_counter(REPLAYS_METRIC, 1.0)
         return CachedResponse(
             status_code=status.HTTP_201_CREATED,
             response_data=json.loads(stored),
@@ -137,10 +161,23 @@ class IdempotencyStore:
             response_data=json.dumps(response_data, default=str),
         )
         if not claimed:
+            self.meters.record_counter(CONFLICTS_METRIC, 1.0, {"reason": "duplicate_claim"})
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail=f"Idempotency conflict: key '{key}' was previously executed.",
             )
+
+    def prune_expired(self, *, now: datetime | None = None) -> int:
+        """Delete claims past the retention window; returns rows removed.
+
+        ``now`` is injectable so the sweep is testable without waiting out the
+        window. A pruned key is claimable again: a retry arriving after
+        retention is a new request rather than a replay of an expired one.
+        """
+        cutoff = (now or datetime.now(UTC)) - timedelta(hours=self.ttl_hours)
+        pruned = self._ledger.prune(cutoff)
+        self.meters.record_counter(PRUNED_METRIC, float(pruned))
+        return pruned
 
 
 def get_idempotency_store(engine: Any) -> IdempotencyStore:

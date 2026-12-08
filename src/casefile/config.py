@@ -249,6 +249,19 @@ class CheckpointingConfig(BaseModel):
     prune_after_completion: bool = Field(default=False)
 
 
+class IdempotencyConfig(BaseModel):
+    """Idempotency ledger retention and pruning.
+
+    ``ttl_hours`` is the window inside which a repeated key replays its stored
+    response; claims older than it are deleted by the periodic sweep every
+    ``prune_interval_seconds``.
+    """
+
+    ttl_hours: int = Field(default=72, ge=1)
+    prune_enabled: bool = Field(default=True)
+    prune_interval_seconds: int = Field(default=3600, ge=60)
+
+
 class HumanApprovalConfig(BaseModel):
     """Settings for the human-in-the-loop approval gate."""
 
@@ -348,6 +361,7 @@ class AppConfig(BaseModel):
     tools: ToolsConfig = Field(default_factory=ToolsConfig)
     observability: ObservabilityConfig = Field(default_factory=ObservabilityConfig)
     checkpointing: CheckpointingConfig = Field(default_factory=CheckpointingConfig)
+    idempotency: IdempotencyConfig = Field(default_factory=IdempotencyConfig)
     human_approval: HumanApprovalConfig = Field(default_factory=HumanApprovalConfig)
     auto_approval: AutoApprovalConfig = Field(default_factory=AutoApprovalConfig)
     security: ApiSecurityConfig = Field(default_factory=ApiSecurityConfig)
