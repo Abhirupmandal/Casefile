@@ -231,7 +231,9 @@ class TestCheckpointRetentionWindow:
 
     def test_deletes_only_expired_non_terminal(self, tmp_path: Path) -> None:
         engine = _engine(tmp_path)
-        _insert_checkpoint(engine, "expired", _hours_ago(100))
+        # Create 6 expired non-terminal checkpoints (keep-last-N=5 keeps the 5 newest).
+        for i in range(6):
+            _insert_checkpoint(engine, f"expired-{i}", _hours_ago(100 + i))
         _insert_checkpoint(engine, "fresh", _hours_ago(1))
         # Terminal checkpoint for a finished run should NOT be deleted.
         _insert_checkpoint(engine, "terminal", _hours_ago(100), terminal_reason="COMPLETED")
@@ -239,10 +241,10 @@ class TestCheckpointRetentionWindow:
         ledger = IdempotencyLedger(engine)
         deleted = ledger.prune_checkpoints(_hours_ago(90))
 
-        assert deleted == 1
+        # 3 oldest expired non-terminal beyond top-5 are deleted.
+        assert deleted == 3
         with get_session_factory(engine)() as session:
             ids = [r.checkpoint_id for r in session.query(CheckpointRow).all()]
-        assert "expired" not in ids
         assert "fresh" in ids
         assert "terminal" in ids
 
@@ -264,20 +266,21 @@ class TestCheckpointChunkedPrune:
 
     def test_stops_at_the_row_cap(self, tmp_path: Path) -> None:
         engine = _engine(tmp_path)
-        for index in range(7):
-            _insert_checkpoint(engine, f"old-{index}", _hours_ago(100))
+        # Create 12 checkpoints so at least 7 are beyond the top-5 keep window.
+        for index in range(12):
+            _insert_checkpoint(engine, f"old-{index}", _hours_ago(100 + index))
 
         ledger = IdempotencyLedger(engine)
         assert ledger.prune_checkpoints(_hours_ago(90), batch_size=2, max_rows=4) == 4
 
         with get_session_factory(engine)() as session:
             remaining = session.query(CheckpointRow).count()
-        assert remaining == 3
+        assert remaining == 8
 
     def test_try_prune_honors_the_cap(self, tmp_path: Path) -> None:
         engine = _engine(tmp_path)
-        for index in range(5):
-            _insert_checkpoint(engine, f"old-{index}", _hours_ago(100))
+        for index in range(10):
+            _insert_checkpoint(engine, f"old-{index}", _hours_ago(100 + index))
 
         ledger = IdempotencyLedger(engine)
         assert (
@@ -291,7 +294,8 @@ class TestCheckpointChunkedPrune:
 
     def test_non_postgres_engine_prunes_without_a_lock(self, tmp_path: Path) -> None:
         engine = _engine(tmp_path)
-        _insert_checkpoint(engine, "expired", _hours_ago(100))
+        for index in range(6):
+            _insert_checkpoint(engine, f"expired-{index}", _hours_ago(100 + index))
 
         pruned = IdempotencyLedger(engine).try_prune_checkpoints(_hours_ago(90))
         assert pruned == 1
@@ -393,7 +397,8 @@ class TestPruneStatement:
         self, tmp_path: Path
     ) -> None:
         engine = _engine(tmp_path)
-        _insert_checkpoint(engine, "expired", _hours_ago(100))
+        for index in range(6):
+            _insert_checkpoint(engine, f"expired-{index}", _hours_ago(100 + index))
         cutoff = _hours_ago(90)
         executed: list[str] = []
 

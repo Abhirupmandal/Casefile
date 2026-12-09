@@ -82,10 +82,10 @@ def tool_invocation_prune_statement(older_than: datetime, *, limit: int = DEFAUL
     """
     from casefile.models.persistence import ToolInvocationRecord  # local import avoids circulars
     batch = (
-        select(ToolInvocationRecord.c.tool_invocation_id)
-        .where(ToolInvocationRecord.c.started_at < older_than)
-        .where(ToolInvocationRecord.c.finished_at.isnot(None))
-        .order_by(ToolInvocationRecord.c.started_at)
+        select(ToolInvocationRecord.__table__.c.tool_invocation_id)
+        .where(ToolInvocationRecord.__table__.c.started_at < older_than)
+        .where(ToolInvocationRecord.__table__.c.finished_at.isnot(None))
+        .order_by(ToolInvocationRecord.__table__.c.started_at)
         .limit(limit)
     )
     return delete(ToolInvocationRecord.__table__).where(
@@ -99,20 +99,41 @@ def checkpoint_prune_statement(older_than: datetime, *, limit: int = DEFAULT_CHE
     """One bounded DELETE of the checkpoint retention sweep.
 
     Range predicate on ``created_at`` to find expired checkpoints;
-    keeps ``DEFAULT_CHECKPOINT_KEEP_LAST`` most recent per workflow_run_id.
+    keeps ``DEFAULT_CHECKPOINT_KEEP_LAST`` most recent per workflow_run_id
+    even when older than the cutoff.
     Does not delete terminal checkpoints for finished runs.
     """
     from casefile.models.persistence import CheckpointRow  # local import avoids circulars
+    table = CheckpointRow.__table__
+
+    # Identify the N most recent checkpoints per workflow_run_id (all ages).
+    # These are preserved regardless of the age cutoff.
+    ranked = (
+        select(
+            table.c.checkpoint_id,
+            func.row_number()
+            .over(
+                partition_by=table.c.workflow_run_id,
+                order_by=table.c.created_at.desc(),
+            )
+            .label("rn"),
+        )
+        .select_from(table)
+    )
+    ranked_subq = ranked.subquery()
+    keep_ids = select(ranked_subq.c.checkpoint_id).where(
+        ranked_subq.c.rn <= DEFAULT_CHECKPOINT_KEEP_LAST
+    )
+
     batch = (
-        select(CheckpointRow.c.checkpoint_id)
-        .where(CheckpointRow.c.created_at < older_than)
-        .where(CheckpointRow.c.terminal_reason.is_(None))
-        .order_by(CheckpointRow.c.created_at)
+        select(table.c.checkpoint_id)
+        .where(table.c.created_at < older_than)
+        .where(table.c.terminal_reason.is_(None))
+        .where(table.c.checkpoint_id.not_in(keep_ids))
+        .order_by(table.c.created_at)
         .limit(limit)
     )
-    return delete(CheckpointRow.__table__).where(
-        CheckpointRow.__table__.c.checkpoint_id.in_(batch)
-    )
+    return delete(table).where(table.c.checkpoint_id.in_(batch))
 
 
 def audit_events_prune_statement(older_than: datetime, *, limit: int = DEFAULT_AUDIT_EVENTS_PRUNE_BATCH_SIZE) -> Delete:
@@ -123,9 +144,9 @@ def audit_events_prune_statement(older_than: datetime, *, limit: int = DEFAULT_A
     """
     from casefile.models.persistence import AuditEventRecord  # local import avoids circulars
     batch = (
-        select(AuditEventRecord.c.event_id)
-        .where(AuditEventRecord.c.timestamp < older_than)
-        .order_by(AuditEventRecord.c.timestamp)
+        select(AuditEventRecord.__table__.c.event_id)
+        .where(AuditEventRecord.__table__.c.timestamp < older_than)
+        .order_by(AuditEventRecord.__table__.c.timestamp)
         .limit(limit)
     )
     return delete(AuditEventRecord.__table__).where(
