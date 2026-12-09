@@ -272,6 +272,90 @@ class IdempotencyLedger:
             return deleted
 
 
+    def prune_tool_invocations(
+        self,
+        older_than: datetime,
+        *,
+        batch_size: int = DEFAULT_TOOL_INVOCATION_PRUNE_BATCH_SIZE,
+        max_rows: int = DEFAULT_TOOL_INVOCATION_PRUNE_MAX_ROWS,
+    ) -> int:
+        """Delete expired tool invocations older than ``older_than``.
+
+        90-day retention window based on started_at.
+        Only deletes finished runs (finished_at IS NOT NULL).
+        Mirrors the idempotency ledger ``prune`` pattern.
+        """
+        with self._sessions() as session:
+            deleted = self._delete_chunks_tool_invocations(
+                session, older_than, batch_size=batch_size, max_rows=max_rows
+            )
+            session.commit()
+            return deleted
+
+    def _delete_chunks_tool_invocations(
+        self,
+        session: Session,
+        older_than: datetime,
+        *,
+        batch_size: int,
+        max_rows: int,
+    ) -> int:
+        """Delete expired tool invocations in bounded chunks.
+
+        Mirrors ``_delete_chunks`` but targets ToolInvocationRecord and uses started_at.
+        """
+        deleted = 0
+        while deleted < max_rows:
+            limit = min(batch_size, max_rows - deleted)
+            result = cast(
+                CursorResult[Any],
+                session.execute(tool_invocation_prune_statement(older_than, limit=limit)),
+            )
+            chunk = int(result.rowcount)
+            deleted += chunk
+            if chunk < limit:
+                break
+        return deleted
+
+    def try_prune_tool_invocations(
+        self,
+        older_than: datetime,
+        *,
+        lock_key: int = 0x1D3E_0002,
+        batch_size: int = DEFAULT_TOOL_INVOCATION_PRUNE_BATCH_SIZE,
+        max_rows: int = DEFAULT_TOOL_INVOCATION_PRUNE_MAX_ROWS,
+    ) -> int | None:
+        """Prune expired tool invocations older than ``older_than``.
+
+        90-day retention window based on started_at.
+        Only deletes finished runs (finished_at IS NOT NULL).
+        Advisory lock so only one replica sweeps per interval.
+        Bounded chunked deletes so a sweep is a known workload.
+        ``max_rows`` cap per sweep; backlog drains over intervals.
+        Non-Postgres (SQLite) engines skip the lock and run directly.
+        Returns rows removed, or None when another replica holds the lock.
+        """
+        if self._engine.dialect.name != "postgresql":
+            return self.prune_tool_invocations(
+                older_than,
+                batch_size=batch_size,
+                max_rows=max_rows,
+            )
+        with self._sessions() as session:
+            won = session.execute(
+                text("SELECT pg_try_advisory_xact_lock(:lock_key)"),
+                {"lock_key": lock_key},
+            ).scalar()
+            if not won:
+                session.rollback()
+                return None
+            deleted = self._delete_chunks_tool_invocations(
+                session, older_than, batch_size=batch_size, max_rows=max_rows
+            )
+            session.commit()
+            return deleted
+
+
     def prune_checkpoints(
         self,
         older_than: datetime,
