@@ -797,7 +797,7 @@ class TestSafetyArchitectureInvariants:
 # Category F: Alembic Migration Reversibility & Existing Data Survival
 # ==============================================================================
 class TestAlembicMigrationReversibility:
-    def test_migration_upgrade_and_downgrade(self) -> None:
+    def test_migration_upgrade_and_downgrade(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """Alembic revision 0009 upgrades and downgrades cleanly."""
         from alembic import command
         from alembic.config import Config
@@ -808,6 +808,9 @@ class TestAlembicMigrationReversibility:
         try:
             alembic_cfg = Config("alembic.ini")
             alembic_cfg.set_main_option("sqlalchemy.url", f"sqlite:///{db_path}")
+            # migrations/env.py prefers CASEFILE_DATABASE_URL, so pin it to this
+            # test's own file; otherwise a global server URL is migrated instead.
+            monkeypatch.setenv("CASEFILE_DATABASE_URL", f"sqlite:///{db_path}")
 
             # Upgrade to head (0009)
             command.upgrade(alembic_cfg, "head")
@@ -845,7 +848,7 @@ class TestAlembicMigrationReversibility:
                 with contextlib.suppress(OSError):
                     os.unlink(db_path)
 
-    def test_existing_records_survive_migration(self) -> None:
+    def test_existing_records_survive_migration(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """Existing records in claims and human_approvals survive migration 0009."""
         from alembic import command
         from alembic.config import Config
@@ -856,6 +859,9 @@ class TestAlembicMigrationReversibility:
         try:
             alembic_cfg = Config("alembic.ini")
             alembic_cfg.set_main_option("sqlalchemy.url", f"sqlite:///{db_path}")
+            # migrations/env.py prefers CASEFILE_DATABASE_URL, so pin it to this
+            # test's own file; otherwise a global server URL is migrated instead.
+            monkeypatch.setenv("CASEFILE_DATABASE_URL", f"sqlite:///{db_path}")
 
             # 1. Upgrade to revision 0008
             command.upgrade(alembic_cfg, "0008_phase5_approval_metadata")

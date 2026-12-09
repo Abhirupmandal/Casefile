@@ -88,10 +88,21 @@ def api_service(test_engine: Engine) -> ApiService:
 
 
 @pytest.fixture
-def client(test_engine: Engine, api_service: ApiService) -> Iterator[TestClient]:
+def client(
+    test_engine: Engine,
+    api_service: ApiService,
+    monkeypatch: pytest.MonkeyPatch,
+) -> Iterator[TestClient]:
     # Reset rate limiter
     set_rate_limiter(InMemoryRateLimiter())
     set_auth_provider(DevAuthProvider())
+
+    # create_app() loads its config from the environment, and /ready probes that
+    # config's SQLite file. Pin the URL to this test's engine so a global
+    # CASEFILE_DATABASE_URL pointing at a server cannot make readiness fail.
+    monkeypatch.setenv(
+        "CASEFILE_DATABASE_URL", test_engine.url.render_as_string(hide_password=False)
+    )
 
     app = create_app(engine=test_engine)
     set_api_service(api_service)
