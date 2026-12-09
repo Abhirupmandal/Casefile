@@ -10,10 +10,11 @@ from __future__ import annotations
 import asyncio
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 import pytest
 from fastapi import HTTPException
-from sqlalchemy import Engine
+from sqlalchemy import Engine, event
 
 from casefile.api.idempotency import (
     CONFLICTS_METRIC,
@@ -22,7 +23,11 @@ from casefile.api.idempotency import (
     IdempotencyStore,
 )
 from casefile.api.maintenance import IdempotencyPruner
-from casefile.checkpoint.ledger import PRUNE_ADVISORY_LOCK_KEY, IdempotencyLedger
+from casefile.checkpoint.ledger import (
+    PRUNE_ADVISORY_LOCK_KEY,
+    IdempotencyLedger,
+    prune_statement,
+)
 from casefile.models.persistence import (
     IdempotencyRecord,
     get_engine,
@@ -177,6 +182,37 @@ class TestLedgerCounters:
             store.check("k1", _record_payload())
 
         assert store.meters.total(CONFLICTS_METRIC, {"reason": "no_response_body"}) == 1.0
+
+
+class TestPruneStatement:
+    """The Postgres plan test explains ``prune_statement``; this pins what runs."""
+
+    def test_sweep_executes_the_explained_statement(self, tmp_path: Path) -> None:
+        engine = _engine(tmp_path)
+        _insert_claim(engine, "expired", _hours_ago(200))
+        cutoff = _hours_ago(72)
+        executed: list[str] = []
+
+        def _capture(
+            conn: Any,
+            cursor: Any,
+            statement: str,
+            parameters: Any,
+            context: Any,
+            executemany: bool,
+        ) -> None:
+            executed.append(statement)
+
+        event.listen(engine, "before_cursor_execute", _capture)
+        try:
+            assert IdempotencyLedger(engine).prune(cutoff) == 1
+        finally:
+            event.remove(engine, "before_cursor_execute", _capture)
+
+        # If the sweep stopped using the shared construct, the plan test would be
+        # explaining a statement nothing runs.
+        expected = str(prune_statement(cutoff).compile(dialect=engine.dialect))
+        assert executed == [expected]
 
 
 class TestPruneLock:

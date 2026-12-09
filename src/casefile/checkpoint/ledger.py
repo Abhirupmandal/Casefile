@@ -9,9 +9,10 @@ effects. Local SQLite transactions only — no distributed consensus.
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, cast
 
-from sqlalchemy import Engine, text
+from sqlalchemy import Delete, Engine, delete, text
+from sqlalchemy.engine import CursorResult
 from sqlalchemy.exc import IntegrityError
 
 from casefile.models.persistence import IdempotencyRecord, get_session_factory
@@ -20,6 +21,17 @@ from casefile.models.persistence import IdempotencyRecord, get_session_factory
 # is arbitrary but must never change, or two versions would stop excluding each
 # other during a rolling deploy. Postgres keys advisory locks by (database, key).
 PRUNE_ADVISORY_LOCK_KEY = 0x1D3E_0001
+
+
+def prune_statement(older_than: datetime) -> Delete:
+    """The DELETE the retention sweep runs.
+
+    One range predicate on ``created_at`` is what makes the sweep an index scan
+    instead of a scan of the fastest-growing table. Exposed because the plan
+    test explains this exact construct: a hand-copied SQL string in a test
+    would keep passing after the real query changed.
+    """
+    return delete(IdempotencyRecord).where(IdempotencyRecord.created_at < older_than)
 
 
 class IdempotencyLedger:
@@ -80,13 +92,10 @@ class IdempotencyLedger:
         the window a retried request is a new request, not a replay.
         """
         with self._sessions() as session:
-            deleted = (
-                session.query(IdempotencyRecord)
-                .filter(IdempotencyRecord.created_at < older_than)
-                .delete(synchronize_session=False)
-            )
+            result = cast(CursorResult[Any], session.execute(prune_statement(older_than)))
+            deleted = int(result.rowcount)
             session.commit()
-            return int(deleted)
+            return deleted
 
     def try_prune(self, older_than: datetime, *, lock_key: int) -> int | None:
         """Prune only when this connection wins the advisory lock.
@@ -113,13 +122,10 @@ class IdempotencyLedger:
             if not won:
                 session.rollback()
                 return None
-            deleted = (
-                session.query(IdempotencyRecord)
-                .filter(IdempotencyRecord.created_at < older_than)
-                .delete(synchronize_session=False)
-            )
+            result = cast(CursorResult[Any], session.execute(prune_statement(older_than)))
+            deleted = int(result.rowcount)
             session.commit()
-            return int(deleted)
+            return deleted
 
     def lookup(self, idempotency_key: str) -> dict[str, Any] | None:
         """Owner metadata for a claimed key, or None when free."""
