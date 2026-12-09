@@ -46,6 +46,11 @@ claimable again, so a retry after retention is a new request rather than a repla
 On Postgres the sweep takes a fixed advisory lock, so with several replicas only
 one deletes per interval and the others return at once instead of queueing behind
 the same `DELETE`. The lock is released by the sweep's own commit.
+Deletes run in bounded chunks (`batch_size`, default 1000 rows per statement)
+inside that one locked transaction, and a sweep stops after `max_rows`
+(default 10000). A large backlog (a long outage, a disabled sweep) therefore
+drains over the next intervals instead of deleting millions of rows in one
+burst.
 The sweep is observable through the `casefile.idempotency.replays`,
 `casefile.idempotency.conflicts` (labelled by `reason`),
 `casefile.idempotency.pruned` (labelled by `replica`) and

@@ -188,6 +188,78 @@ class TestLedgerCounters:
         assert store.meters.total(CONFLICTS_METRIC, {"reason": "no_response_body"}) == 1.0
 
 
+class TestChunkedPrune:
+    """A large backlog drains in bounded chunks, not one unbounded burst."""
+
+    def test_deletes_in_batches_until_drained(self, tmp_path: Path) -> None:
+        engine = _engine(tmp_path)
+        for index in range(5):
+            _insert_claim(engine, f"old-{index}", _hours_ago(100 + index))
+        deletes: list[str] = []
+
+        def _capture(
+            conn: Any,
+            cursor: Any,
+            statement: str,
+            parameters: Any,
+            context: Any,
+            executemany: bool,
+        ) -> None:
+            if statement.lstrip().upper().startswith("DELETE"):
+                deletes.append(statement)
+
+        ledger = IdempotencyLedger(engine)
+        event.listen(engine, "before_cursor_execute", _capture)
+        try:
+            deleted = ledger.prune(_hours_ago(72), batch_size=2, max_rows=100)
+        finally:
+            event.remove(engine, "before_cursor_execute", _capture)
+
+        # 2 + 2 + 1: the last short batch proves the tail is empty.
+        assert deleted == 5
+        assert len(deletes) == 3
+        assert ledger.stats()[0] == 0
+
+    def test_stops_at_the_row_cap(self, tmp_path: Path) -> None:
+        engine = _engine(tmp_path)
+        for index in range(7):
+            _insert_claim(engine, f"old-{index}", _hours_ago(100))
+        ledger = IdempotencyLedger(engine)
+
+        assert ledger.prune(_hours_ago(72), batch_size=2, max_rows=4) == 4
+        assert ledger.stats()[0] == 3
+
+        # Nothing is lost by the cap: the rest goes on the next sweep.
+        assert ledger.prune(_hours_ago(72), batch_size=2, max_rows=4) == 3
+        assert ledger.stats()[0] == 0
+
+    def test_cap_smaller_than_one_batch_deletes_only_the_cap(self, tmp_path: Path) -> None:
+        engine = _engine(tmp_path)
+        for index in range(7):
+            _insert_claim(engine, f"old-{index}", _hours_ago(100))
+        ledger = IdempotencyLedger(engine)
+
+        assert ledger.prune(_hours_ago(72), batch_size=100, max_rows=3) == 3
+        assert ledger.stats()[0] == 4
+
+    def test_try_prune_honors_the_cap(self, tmp_path: Path) -> None:
+        engine = _engine(tmp_path)
+        for index in range(5):
+            _insert_claim(engine, f"old-{index}", _hours_ago(100))
+        ledger = IdempotencyLedger(engine)
+
+        assert (
+            ledger.try_prune(
+                _hours_ago(72),
+                lock_key=PRUNE_ADVISORY_LOCK_KEY,
+                batch_size=2,
+                max_rows=3,
+            )
+            == 3
+        )
+        assert ledger.stats()[0] == 2
+
+
 class TestPruneStatement:
     """The Postgres plan test explains ``prune_statement``; this pins what runs."""
 

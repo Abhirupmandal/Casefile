@@ -197,6 +197,10 @@ class IdempotencyStore:
         replicas only one deletes per interval and the rest return 0 at once
         instead of queueing behind the same DELETE.
 
+        Deletes run as bounded chunks inside that one locked transaction, and a
+        sweep stops at ``DEFAULT_PRUNE_MAX_ROWS`` rows; a large backlog drains
+        over the next intervals instead of deleting in one burst.
+
         Each attempt records one ``prune_sweeps`` count labelled by outcome and
         replica, then samples the ledger size and its oldest claim, so an
         operator can see that retention works and which process did it.

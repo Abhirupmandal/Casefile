@@ -14,6 +14,7 @@ from typing import Any, cast
 from sqlalchemy import Delete, Engine, delete, func, select, text
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
 
 from casefile.models.persistence import IdempotencyRecord, get_session_factory
 
@@ -22,16 +23,37 @@ from casefile.models.persistence import IdempotencyRecord, get_session_factory
 # other during a rolling deploy. Postgres keys advisory locks by (database, key).
 PRUNE_ADVISORY_LOCK_KEY = 0x1D3E_0001
 
+# Retention deletes in bounded chunks: one DELETE of an unbounded expired tail
+# can lock and vacuum millions of rows at once after a backlog (a long outage, a
+# disabled sweep), which stalls claims and bloats the table. The sweep sends a
+# limited batch per statement and stops after a row cap, so a sweep is a known
+# amount of work; a backlog drains over the next intervals instead.
+DEFAULT_PRUNE_BATCH_SIZE = 1_000
+DEFAULT_PRUNE_MAX_ROWS = 10_000
 
-def prune_statement(older_than: datetime) -> Delete:
-    """The DELETE the retention sweep runs.
 
-    One range predicate on ``created_at`` is what makes the sweep an index scan
-    instead of a scan of the fastest-growing table. Exposed because the plan
-    test explains this exact construct: a hand-copied SQL string in a test
-    would keep passing after the real query changed.
+def prune_statement(older_than: datetime, *, limit: int = DEFAULT_PRUNE_BATCH_SIZE) -> Delete:
+    """One bounded DELETE of the retention sweep.
+
+    The inner SELECT is the only thing that touches rows: a range predicate on
+    ``created_at`` plus an age order and a LIMIT, which is what keeps the sweep
+    an index scan on the fastest-growing table instead of a scan of it. The
+    outer DELETE then removes exactly those primary keys.
+
+    Exposed because the plan test explains this exact construct: a hand-copied
+    SQL string in a test would keep passing after the real query changed.
     """
-    return delete(IdempotencyRecord).where(IdempotencyRecord.created_at < older_than)
+    table = IdempotencyRecord.__table__
+    batch = (
+        select(table.c.idempotency_key)
+        .where(table.c.created_at < older_than)
+        .order_by(table.c.created_at)
+        .limit(limit)
+    )
+    # Against the table, not the mapped class: an ORM delete adds a RETURNING
+    # clause to learn which rows to expire, and then the statement the plan test
+    # explains is not quite the statement the sweep runs.
+    return delete(table).where(table.c.idempotency_key.in_(batch))
 
 
 class IdempotencyLedger:
@@ -83,21 +105,62 @@ class IdempotencyLedger:
         with self._sessions() as session:
             return session.get(IdempotencyRecord, idempotency_key) is not None
 
-    def prune(self, older_than: datetime) -> int:
+    @staticmethod
+    def _delete_chunks(
+        session: Session,
+        older_than: datetime,
+        *,
+        batch_size: int,
+        max_rows: int,
+    ) -> int:
+        """Delete expired rows in batches until drained or ``max_rows`` is hit.
+
+        Runs inside the caller's transaction, so every chunk shares one commit:
+        a half-finished sweep never leaves the ledger in a state the next
+        interval must recover from.
+        """
+        deleted = 0
+        while deleted < max_rows:
+            limit = min(batch_size, max_rows - deleted)
+            result = cast(
+                CursorResult[Any], session.execute(prune_statement(older_than, limit=limit))
+            )
+            chunk = int(result.rowcount)
+            deleted += chunk
+            # A short batch means the expired tail is empty; a full one may not.
+            if chunk < limit:
+                break
+        return deleted
+
+    def prune(
+        self,
+        older_than: datetime,
+        *,
+        batch_size: int = DEFAULT_PRUNE_BATCH_SIZE,
+        max_rows: int = DEFAULT_PRUNE_MAX_ROWS,
+    ) -> int:
         """Delete claims created before ``older_than``; returns rows removed.
 
-        One statement over the ``created_at`` index, so a sweep never scans the
-        table and never blocks a claim beyond the delete itself. A key that is
-        pruned becomes claimable again — that is the point of retention: past
-        the window a retried request is a new request, not a replay.
+        Every chunk is a bounded statement over the ``created_at`` index, and the
+        whole sweep is one transaction capped at ``max_rows``. A key that is
+        pruned becomes claimable again — that is the point of retention: past the
+        window a retried request is a new request, not a replay.
         """
         with self._sessions() as session:
-            result = cast(CursorResult[Any], session.execute(prune_statement(older_than)))
-            deleted = int(result.rowcount)
+            deleted = self._delete_chunks(
+                session, older_than, batch_size=batch_size, max_rows=max_rows
+            )
             session.commit()
             return deleted
 
-    def try_prune(self, older_than: datetime, *, lock_key: int) -> int | None:
+    def try_prune(
+        self,
+        older_than: datetime,
+        *,
+        lock_key: int,
+        batch_size: int = DEFAULT_PRUNE_BATCH_SIZE,
+        max_rows: int = DEFAULT_PRUNE_MAX_ROWS,
+    ) -> int | None:
         """Prune only when this connection wins the advisory lock.
 
         Every API replica runs its own sweep, so without a lock N replicas race
@@ -107,13 +170,16 @@ class IdempotencyLedger:
         released by the same commit that ends the delete — no leak if the
         process dies mid-sweep.
 
+        The chunks share that one locked transaction, so only the lock winner
+        deletes, and it deletes at most ``max_rows`` per sweep.
+
         Returns the number of rows removed, or None when another replica holds
         the lock (nothing was attempted, so callers must not count it as a
         zero-row sweep). Non-Postgres engines have no advisory locks and no
         second writer to exclude: SQLite already serializes writers.
         """
         if self._engine.dialect.name != "postgresql":
-            return self.prune(older_than)
+            return self.prune(older_than, batch_size=batch_size, max_rows=max_rows)
         with self._sessions() as session:
             won = session.execute(
                 text("SELECT pg_try_advisory_xact_lock(:lock_key)"),
@@ -122,8 +188,9 @@ class IdempotencyLedger:
             if not won:
                 session.rollback()
                 return None
-            result = cast(CursorResult[Any], session.execute(prune_statement(older_than)))
-            deleted = int(result.rowcount)
+            deleted = self._delete_chunks(
+                session, older_than, batch_size=batch_size, max_rows=max_rows
+            )
             session.commit()
             return deleted
 
