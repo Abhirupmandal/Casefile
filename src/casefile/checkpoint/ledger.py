@@ -31,6 +31,12 @@ PRUNE_ADVISORY_LOCK_KEY = 0x1D3E_0001
 DEFAULT_PRUNE_BATCH_SIZE = 1_000
 DEFAULT_PRUNE_MAX_ROWS = 10_000
 
+# Tool invocation retention: 90-day sweep based on started_at
+# Mirrors the idempotency ledger pattern but targets ToolInvocationRecord
+# and uses started_at instead of created_at for the cutoff.
+DEFAULT_TOOL_INVOCATION_PRUNE_BATCH_SIZE = 1_000
+DEFAULT_TOOL_INVOCATION_PRUNE_MAX_ROWS = 10_000
+
 
 def prune_statement(older_than: datetime, *, limit: int = DEFAULT_PRUNE_BATCH_SIZE) -> Delete:
     """One bounded DELETE of the retention sweep.
@@ -53,7 +59,27 @@ def prune_statement(older_than: datetime, *, limit: int = DEFAULT_PRUNE_BATCH_SI
     # Against the table, not the mapped class: an ORM delete adds a RETURNING
     # clause to learn which rows to expire, and then the statement the plan test
     # explains is not quite the statement the sweep runs.
-    return delete(table).where(table.c.idempotency_key.in_(batch))
+
+
+# Tool invocation retention sweep statement: range predicate on ``started_at``
+# mirrors the idempotency ledger pattern but targets ToolInvocationRecord.
+def tool_invocation_prune_statement(older_than: datetime, *, limit: int = DEFAULT_TOOL_INVOCATION_PRUNE_BATCH_SIZE) -> Delete:
+    """One bounded DELETE of the tool invocation retention sweep.
+
+    Range predicate on ``started_at`` to find expired invocations;
+    LIMIT + ORDER BY keeps the scan index-driven on the fastest-growing table.
+    """
+    from casefile.models.persistence import ToolInvocationRecord  # local import avoids circulars
+    batch = (
+        select(ToolInvocationRecord.c.tool_invocation_id)
+        .where(ToolInvocationRecord.c.started_at < older_than)
+        .order_by(ToolInvocationRecord.c.started_at)
+        .limit(limit)
+    )
+    return delete(ToolInvocationRecord.__table__).where(
+        ToolInvocationRecord.__table__.c.tool_invocation_id.in_(batch)
+    )
+
 
 
 class IdempotencyLedger:
