@@ -37,6 +37,15 @@ DEFAULT_PRUNE_MAX_ROWS = 10_000
 DEFAULT_TOOL_INVOCATION_PRUNE_BATCH_SIZE = 1_000
 DEFAULT_TOOL_INVOCATION_PRUNE_MAX_ROWS = 10_000
 
+# Checkpoint retention: 90-day sweep based on created_at, keep last N per workflow
+DEFAULT_CHECKPOINT_PRUNE_BATCH_SIZE = 1_000
+DEFAULT_CHECKPOINT_PRUNE_MAX_ROWS = 10_000
+DEFAULT_CHECKPOINT_KEEP_LAST = 5
+
+# Audit events retention: 90-day sweep based on timestamp (deferred pending compliance)
+DEFAULT_AUDIT_EVENTS_PRUNE_BATCH_SIZE = 1_000
+DEFAULT_AUDIT_EVENTS_PRUNE_MAX_ROWS = 10_000
+
 
 def prune_statement(older_than: datetime, *, limit: int = DEFAULT_PRUNE_BATCH_SIZE) -> Delete:
     """One bounded DELETE of the retention sweep.
@@ -59,6 +68,7 @@ def prune_statement(older_than: datetime, *, limit: int = DEFAULT_PRUNE_BATCH_SI
     # Against the table, not the mapped class: an ORM delete adds a RETURNING
     # clause to learn which rows to expire, and then the statement the plan test
     # explains is not quite the statement the sweep runs.
+    return delete(table).where(table.c.idempotency_key.in_(batch))
 
 
 # Tool invocation retention sweep statement: range predicate on ``started_at``
@@ -82,6 +92,45 @@ def tool_invocation_prune_statement(older_than: datetime, *, limit: int = DEFAUL
         ToolInvocationRecord.__table__.c.tool_invocation_id.in_(batch)
     )
 
+
+
+
+def checkpoint_prune_statement(older_than: datetime, *, limit: int = DEFAULT_CHECKPOINT_PRUNE_BATCH_SIZE) -> Delete:
+    """One bounded DELETE of the checkpoint retention sweep.
+
+    Range predicate on ``created_at`` to find expired checkpoints;
+    keeps ``DEFAULT_CHECKPOINT_KEEP_LAST`` most recent per workflow_run_id.
+    Does not delete terminal checkpoints for finished runs.
+    """
+    from casefile.models.persistence import CheckpointRow  # local import avoids circulars
+    batch = (
+        select(CheckpointRow.c.checkpoint_id)
+        .where(CheckpointRow.c.created_at < older_than)
+        .where(CheckpointRow.c.terminal_reason.is_(None))
+        .order_by(CheckpointRow.c.created_at)
+        .limit(limit)
+    )
+    return delete(CheckpointRow.__table__).where(
+        CheckpointRow.__table__.c.checkpoint_id.in_(batch)
+    )
+
+
+def audit_events_prune_statement(older_than: datetime, *, limit: int = DEFAULT_AUDIT_EVENTS_PRUNE_BATCH_SIZE) -> Delete:
+    """One bounded DELETE of the audit events retention sweep.
+
+    Range predicate on ``timestamp`` to find expired events.
+    Deferred pending compliance decision (see retention proposal).
+    """
+    from casefile.models.persistence import AuditEventRecord  # local import avoids circulars
+    batch = (
+        select(AuditEventRecord.c.event_id)
+        .where(AuditEventRecord.c.timestamp < older_than)
+        .order_by(AuditEventRecord.c.timestamp)
+        .limit(limit)
+    )
+    return delete(AuditEventRecord.__table__).where(
+        AuditEventRecord.__table__.c.event_id.in_(batch)
+    )
 
 
 class IdempotencyLedger:

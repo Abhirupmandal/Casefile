@@ -33,7 +33,7 @@ def upgrade() -> None:
         sa.Column("input_json", sa.Text(), nullable=False, server_default=""),
         sa.Column("output_json", sa.Text(), nullable=False, server_default=""),
         sa.Column("status", sa.String(32), nullable=False),
-        sa.Column("started_at", sa.DateTime(), nullable=False),
+        sa.Column("started_at", sa.DateTime(), nullable=False, index=True),
         sa.Column("finished_at", sa.DateTime(), nullable=True),
         sa.Column("duration_ms", sa.Integer(), nullable=False, server_default="0"),
         sa.Column("error_code", sa.String(64), nullable=True),
