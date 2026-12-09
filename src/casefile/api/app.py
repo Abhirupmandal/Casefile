@@ -182,6 +182,9 @@ def create_app(
             prune_task = IdempotencyPruner(
                 idempotency_store,
                 interval_seconds=app_config.idempotency.prune_interval_seconds,
+                tool_invocations_retention_days=app_config.idempotency.tool_invocations_retention_days,
+                checkpoints_retention_days=app_config.idempotency.checkpoints_retention_days,
+                audit_events_retention_days=app_config.idempotency.audit_events_retention_days,
             ).start()
         try:
             yield

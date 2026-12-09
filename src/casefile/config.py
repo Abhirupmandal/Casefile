@@ -255,11 +255,17 @@ class IdempotencyConfig(BaseModel):
     ``ttl_hours`` is the window inside which a repeated key replays its stored
     response; claims older than it are deleted by the periodic sweep every
     ``prune_interval_seconds``.
+
+    The ``*_retention_days`` fields control how long rows are kept for the
+    other durable tables before the periodic sweep deletes them.
     """
 
     ttl_hours: int = Field(default=72, ge=1)
     prune_enabled: bool = Field(default=True)
     prune_interval_seconds: int = Field(default=3600, ge=60)
+    tool_invocations_retention_days: int = Field(default=90, ge=1)
+    checkpoints_retention_days: int = Field(default=90, ge=1)
+    audit_events_retention_days: int = Field(default=90, ge=1)
 
 
 class HumanApprovalConfig(BaseModel):

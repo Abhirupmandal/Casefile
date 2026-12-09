@@ -27,8 +27,8 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_PRUNE_INTERVAL_SECONDS = 3600
 
-# Retention window for the non-idempotency targets (90 days).
-_RETENTION_DAYS = 90
+# Default retention window for the non-idempotency targets (90 days).
+_DEFAULT_RETENTION_DAYS = 90
 
 
 class IdempotencyPruner:
@@ -39,10 +39,18 @@ class IdempotencyPruner:
         store: "IdempotencyStore",
         interval_seconds: float = DEFAULT_PRUNE_INTERVAL_SECONDS,
         ledger: "IdempotencyLedger | None" = None,
+        tool_invocations_retention_days: int = _DEFAULT_RETENTION_DAYS,
+        checkpoints_retention_days: int = _DEFAULT_RETENTION_DAYS,
+        audit_events_retention_days: int = _DEFAULT_RETENTION_DAYS,
     ) -> None:
         self._store = store
         self._ledger = ledger if ledger is not None else getattr(store, "_ledger", None)
         self.interval_seconds = interval_seconds
+        self._retention_days = {
+            "tool_invocations": tool_invocations_retention_days,
+            "checkpoints": checkpoints_retention_days,
+            "audit_events": audit_events_retention_days,
+        }
 
     def run_once(self) -> int:
         """Prune once and return the total number of rows deleted.
@@ -66,7 +74,6 @@ class IdempotencyPruner:
 
         # Other retention targets (best-effort).
         if self._ledger is not None:
-            cutoff = datetime.now(UTC) - timedelta(days=_RETENTION_DAYS)
             sweeps = [
                 ("tool_invocations", self._ledger.try_prune_tool_invocations),
                 ("checkpoints", self._ledger.try_prune_checkpoints),
@@ -74,6 +81,8 @@ class IdempotencyPruner:
             ]
             for name, fn in sweeps:
                 try:
+                    days = self._retention_days[name]
+                    cutoff = datetime.now(UTC) - timedelta(days=days)
                     result = fn(cutoff)
                     if result is not None:
                         total += result

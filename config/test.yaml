@@ -122,6 +122,9 @@ idempotency:
   ttl_hours: 72
   prune_enabled: true  # Sleeps before the first sweep, so tests are unaffected
   prune_interval_seconds: 3600
+  tool_invocations_retention_days: 90
+  checkpoints_retention_days: 90
+  audit_events_retention_days: 90
 
 # Human Approval
 human_approval:

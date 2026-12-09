@@ -123,6 +123,9 @@ idempotency:
   ttl_hours: 72             # Repeated keys replay within this window
   prune_enabled: true
   prune_interval_seconds: 3600  # Sweep expired claims hourly
+  tool_invocations_retention_days: 90
+  checkpoints_retention_days: 90
+  audit_events_retention_days: 90
 
 # Human Approval
 human_approval:
