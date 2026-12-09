@@ -18,6 +18,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from casefile.models.persistence import IdempotencyRecord, get_session_factory
+from casefile.utils import replica_id
 
 # Fixed advisory-lock key so every replica contends for the same lock. The value
 # is arbitrary but must never change, or two versions would stop excluding each
@@ -240,7 +241,6 @@ class IdempotencyLedger:
         cutoff: datetime,
     ) -> None:
         """Write an immutable audit record for a retention sweep."""
-        from casefile.api.idempotency import replica_id
         from casefile.models.persistence import RetentionAuditRecord
 
         session.add(

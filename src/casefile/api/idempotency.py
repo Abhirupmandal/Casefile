@@ -11,8 +11,6 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-import os
-import socket
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -21,6 +19,7 @@ from pydantic import BaseModel
 
 from casefile.checkpoint.ledger import PRUNE_ADVISORY_LOCK_KEY, IdempotencyLedger
 from casefile.observability.meters import CasefileMeters
+from casefile.utils import replica_id
 
 logger = logging.getLogger(__name__)
 
@@ -35,12 +34,6 @@ LEDGER_ROWS_METRIC = "casefile.idempotency.ledger_rows"
 LEDGER_OLDEST_AGE_METRIC = "casefile.idempotency.ledger_oldest_age_seconds"
 # Which process pruned. Bounded (one value per replica), so it is safe as a label.
 REPLICA_LABEL = "replica"
-
-
-def replica_id() -> str:
-    """Identity of this process in metrics: ``CASEFILE_REPLICA_ID`` or the host name."""
-    configured = os.environ.get("CASEFILE_REPLICA_ID", "").strip()
-    return configured or socket.gethostname() or "unknown"
 
 
 class CachedResponse(BaseModel):

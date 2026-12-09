@@ -65,7 +65,8 @@ class IdempotencyPruner:
         try:
             total += self._store.prune_expired()
         except Exception:
-            from casefile.api.idempotency import PRUNE_SWEEPS_METRIC, REPLICA_LABEL, replica_id
+            from casefile.api.idempotency import PRUNE_SWEEPS_METRIC, REPLICA_LABEL
+            from casefile.utils import replica_id
 
             self._store.meters.record_counter(
                 PRUNE_SWEEPS_METRIC, 1.0, {"outcome": "failed", REPLICA_LABEL: replica_id()}

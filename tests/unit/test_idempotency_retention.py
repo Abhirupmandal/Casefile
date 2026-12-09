@@ -24,9 +24,9 @@ from casefile.api.idempotency import (
     PRUNED_METRIC,
     REPLAYS_METRIC,
     IdempotencyStore,
-    replica_id,
 )
 from casefile.api.maintenance import IdempotencyPruner
+from casefile.utils import replica_id
 from casefile.checkpoint.ledger import (
     PRUNE_ADVISORY_LOCK_KEY,
     IdempotencyLedger,
