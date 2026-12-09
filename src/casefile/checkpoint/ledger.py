@@ -67,12 +67,14 @@ def tool_invocation_prune_statement(older_than: datetime, *, limit: int = DEFAUL
     """One bounded DELETE of the tool invocation retention sweep.
 
     Range predicate on ``started_at`` to find expired invocations;
+    only deletes finished runs (finished_at IS NOT NULL).
     LIMIT + ORDER BY keeps the scan index-driven on the fastest-growing table.
     """
     from casefile.models.persistence import ToolInvocationRecord  # local import avoids circulars
     batch = (
         select(ToolInvocationRecord.c.tool_invocation_id)
         .where(ToolInvocationRecord.c.started_at < older_than)
+        .where(ToolInvocationRecord.c.finished_at.isnot(None))
         .order_by(ToolInvocationRecord.c.started_at)
         .limit(limit)
     )
