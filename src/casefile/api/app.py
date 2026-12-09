@@ -40,10 +40,13 @@ from casefile.api.routes import (
     feedback_router,
     health_router,
     metrics_router,
+
     replay_router,
     tools_router,
     workflows_router,
 )
+from casefile.api.routes.maintenance import alias_router as maintenance_alias_router
+from casefile.api.routes.maintenance import router as maintenance_router
 from casefile.api.service import ApiService
 from casefile.config import AppConfig, ProductionTokenConfig, load_config
 
@@ -363,6 +366,8 @@ def create_app(
     app.include_router(evaluations_router)
     app.include_router(audit_router)
     app.include_router(metrics_router)
+    app.include_router(maintenance_router)
+    app.include_router(maintenance_alias_router)
 
     # Mount UI static files if built
     ui_dist = Path("ui/dist")

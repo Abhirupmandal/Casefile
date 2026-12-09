@@ -103,6 +103,68 @@ class IdempotencyPruner:
             except Exception:
                 logger.warning("retention prune failed", exc_info=True)
 
+    def sweep(self, targets: list[str] | None = None) -> dict[str, int]:
+        """Run a manual sweep for the given targets and return rows deleted per target.
+
+        ``targets`` may be a subset of ``idempotency``, ``tool_invocations``,
+        ``checkpoints`` and ``audit_events``; ``None`` (or ``all``) sweeps every
+        target.  Idempotency runs first and its failure propagates; the other
+        targets are best-effort, matching ``run_once``.
+        """
+        if not targets or any(t == "all" for t in targets):
+            targets = ["idempotency", "tool_invocations", "checkpoints", "audit_events"]
+        # Normalise aliases.
+        normalised: list[str] = []
+        alias_map = {
+            "idempotency_ledger": "idempotency",
+            "tools": "tool_invocations",
+            "tool": "tool_invocations",
+            "checkpoint": "checkpoints",
+            "audit": "audit_events",
+            "audit_event": "audit_events",
+        }
+        for target in targets:
+            name = alias_map.get(target, target)
+            if name not in normalised:
+                normalised.append(name)
+
+        results: dict[str, int] = {}
+        # Idempotency ledger first (failure propagates).
+        if "idempotency" in normalised:
+            results["idempotency"] = self._store.prune_expired()
+
+        if self._ledger is not None:
+            mapping = {
+                "tool_invocations": (
+                    self._ledger.try_prune_tool_invocations,
+                    self._retention_days["tool_invocations"],
+                ),
+                "checkpoints": (
+                    self._ledger.try_prune_checkpoints,
+                    self._retention_days["checkpoints"],
+                ),
+                "audit_events": (
+                    self._ledger.try_prune_audit_events,
+                    self._retention_days["audit_events"],
+                ),
+            }
+            for name in normalised:
+                if name == "idempotency" or name not in mapping:
+                    continue
+                fn, days = mapping[name]
+                cutoff = datetime.now(UTC) - timedelta(days=days)
+                try:
+                    result = fn(cutoff)
+                    results[name] = 0 if result is None else int(result)
+                except Exception:
+                    logger.warning("%s retention sweep failed", name, exc_info=True)
+                    results[name] = 0
+
+        # Ensure every requested target has an entry.
+        for name in normalised:
+            results.setdefault(name, 0)
+        return results
+
     def start(self) -> asyncio.Task[None]:
         """Start the sweep as a background task (caller cancels it on shutdown)."""
         return asyncio.create_task(self.run_forever(), name="idempotency-ledger-prune")
