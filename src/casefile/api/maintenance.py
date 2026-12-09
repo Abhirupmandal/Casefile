@@ -3,7 +3,8 @@
 The idempotency ledger gains one row per keyed mutation and nothing removes
 them on the request path, so retention has to be enforced by a sweep:
 ``IdempotencyStore.TTL_HOURS`` documents the window, this module deletes rows
-past it on an interval.
+past it on an interval.  The same sweep also enforces retention for
+``tool_invocations``, ``checkpoints`` and ``audit_events``.
 
 Scheduling is a single asyncio task started from the API lifespan and cancelled
 on shutdown. It sleeps first, so start-up (and every short-lived app in the
@@ -15,38 +16,46 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from casefile.api.idempotency import IdempotencyStore
+    from casefile.checkpoint.ledger import IdempotencyLedger
 
 logger = logging.getLogger(__name__)
 
 DEFAULT_PRUNE_INTERVAL_SECONDS = 3600
 
+# Retention window for the non-idempotency targets (90 days).
+_RETENTION_DAYS = 90
+
 
 class IdempotencyPruner:
-    """Periodic sweep of expired idempotency claims."""
+    """Periodic sweep of expired claims and retained rows."""
 
     def __init__(
         self,
-        store: IdempotencyStore,
+        store: "IdempotencyStore",
         interval_seconds: float = DEFAULT_PRUNE_INTERVAL_SECONDS,
+        ledger: "IdempotencyLedger | None" = None,
     ) -> None:
         self._store = store
+        self._ledger = ledger if ledger is not None else getattr(store, "_ledger", None)
         self.interval_seconds = interval_seconds
 
     def run_once(self) -> int:
-        """Prune once and return the number of rows deleted.
+        """Prune once and return the total number of rows deleted.
 
-        Raises after counting the failed outcome; ``run_forever`` logs errors and
-        keeps the schedule, so one failed sweep (an upgrade in flight, a locked
-        SQLite file) never disables retention for the life of the process. The
-        failure is counted so a sweep that never succeeds is visible instead of
-        only written to the log.
+        The idempotency sweep runs first and its failure is counted and
+        re-raised (existing behaviour).  The other targets are best-effort:
+        a failure in one is logged but does not abort the run or mask the
+        idempotency result.
         """
+        total = 0
+        # Idempotency ledger (existing behaviour, failure propagates).
         try:
-            return self._store.prune_expired()
+            total += self._store.prune_expired()
         except Exception:
             from casefile.api.idempotency import PRUNE_SWEEPS_METRIC, REPLICA_LABEL, replica_id
 
@@ -54,6 +63,24 @@ class IdempotencyPruner:
                 PRUNE_SWEEPS_METRIC, 1.0, {"outcome": "failed", REPLICA_LABEL: replica_id()}
             )
             raise
+
+        # Other retention targets (best-effort).
+        if self._ledger is not None:
+            cutoff = datetime.now(UTC) - timedelta(days=_RETENTION_DAYS)
+            sweeps = [
+                ("tool_invocations", self._ledger.try_prune_tool_invocations),
+                ("checkpoints", self._ledger.try_prune_checkpoints),
+                ("audit_events", self._ledger.try_prune_audit_events),
+            ]
+            for name, fn in sweeps:
+                try:
+                    result = fn(cutoff)
+                    if result is not None:
+                        total += result
+                except Exception:
+                    logger.warning("%s retention sweep failed", name, exc_info=True)
+
+        return total
 
     async def run_forever(self) -> None:
         """Prune every ``interval_seconds`` until cancelled."""
@@ -64,7 +91,7 @@ class IdempotencyPruner:
             except asyncio.CancelledError:
                 raise
             except Exception:
-                logger.warning("idempotency ledger prune failed", exc_info=True)
+                logger.warning("retention prune failed", exc_info=True)
 
     def start(self) -> asyncio.Task[None]:
         """Start the sweep as a background task (caller cancels it on shutdown)."""
