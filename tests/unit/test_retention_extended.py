@@ -29,11 +29,13 @@ from casefile.checkpoint.ledger import (
 from casefile.models.persistence import (
     AuditEventRecord,
     CheckpointRow,
+    RetentionAuditRecord,
     ToolInvocationRecord,
     get_engine,
     get_session_factory,
     init_db,
 )
+from casefile.utils import replica_id
 
 pytestmark = pytest.mark.unit
 
@@ -450,3 +452,99 @@ class TestPruneStatement:
         expected = str(audit_events_prune_statement(cutoff).compile(dialect=engine.dialect))
         assert executed[0] == expected
         assert any("retention_audit_events" in s for s in executed)
+
+
+# ---------------------------------------------------------------------------
+# Retention audit trail
+# ---------------------------------------------------------------------------
+
+
+class TestRetentionAuditTrail:
+    """Every sweep writes an immutable audit row with the right fields."""
+
+    def test_tool_invocation_sweep_writes_audit_row(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("CASEFILE_REPLICA_ID", "replica-audit")
+        engine = _engine(tmp_path)
+        ts = _hours_ago(100)
+        _insert_tool_invocation(engine, "expired", ts, ts)
+        cutoff = _hours_ago(90)
+
+        ledger = IdempotencyLedger(engine)
+        deleted = ledger.prune_tool_invocations(cutoff)
+
+        assert deleted == 1
+        with get_session_factory(engine)() as session:
+            rows = session.query(RetentionAuditRecord).all()
+        assert len(rows) == 1
+        audit = rows[0]
+        assert audit.target == "tool_invocations"
+        assert audit.rows_deleted == 1
+        assert audit.cutoff.replace(tzinfo=UTC) == cutoff
+        assert audit.replica_id == "replica-audit"
+
+    def test_checkpoint_sweep_writes_audit_row(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("CASEFILE_REPLICA_ID", "replica-audit")
+        engine = _engine(tmp_path)
+        for i in range(6):
+            _insert_checkpoint(engine, f"expired-{i}", _hours_ago(100 + i))
+        cutoff = _hours_ago(90)
+
+        ledger = IdempotencyLedger(engine)
+        deleted = ledger.prune_checkpoints(cutoff)
+
+        assert deleted == 1
+        with get_session_factory(engine)() as session:
+            rows = session.query(RetentionAuditRecord).all()
+        assert len(rows) == 1
+        audit = rows[0]
+        assert audit.target == "checkpoints"
+        assert audit.rows_deleted == deleted
+        assert audit.cutoff.replace(tzinfo=UTC) == cutoff
+        assert audit.replica_id == replica_id()
+
+    def test_audit_event_sweep_writes_audit_row(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("CASEFILE_REPLICA_ID", "replica-audit")
+        engine = _engine(tmp_path)
+        _insert_audit_event(engine, "expired", _hours_ago(100))
+        cutoff = _hours_ago(90)
+
+        ledger = IdempotencyLedger(engine)
+        deleted = ledger.prune_audit_events(cutoff)
+
+        assert deleted == 1
+        with get_session_factory(engine)() as session:
+            rows = session.query(RetentionAuditRecord).all()
+        assert len(rows) == 1
+        audit = rows[0]
+        assert audit.target == "audit_events"
+        assert audit.rows_deleted == 1
+        assert audit.cutoff.replace(tzinfo=UTC) == cutoff
+        assert audit.replica_id == "replica-audit"
+
+    def test_try_prune_writes_audit_row(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("CASEFILE_REPLICA_ID", "replica-try")
+        engine = _engine(tmp_path)
+        ts = _hours_ago(100)
+        _insert_tool_invocation(engine, "expired", ts, ts)
+        cutoff = _hours_ago(90)
+
+        ledger = IdempotencyLedger(engine)
+        deleted = ledger.try_prune_tool_invocations(cutoff)
+
+        assert deleted == 1
+        with get_session_factory(engine)() as session:
+            rows = session.query(RetentionAuditRecord).all()
+        assert len(rows) == 1
+        audit = rows[0]
+        assert audit.target == "tool_invocations"
+        assert audit.rows_deleted == deleted
+        assert audit.cutoff.replace(tzinfo=UTC) == cutoff
+        assert audit.replica_id == "replica-try"
