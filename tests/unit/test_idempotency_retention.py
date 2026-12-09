@@ -357,17 +357,21 @@ class TestRetentionObservability:
 
         assert store.prune_expired() == 1
         assert (
-            store.meters.total(PRUNE_SWEEPS_METRIC, {"outcome": "pruned", "replica": "replica-b"})
+            store.meters.total(PRUNE_SWEEPS_METRIC, {"outcome": "ok", "replica": "replica-b"})
             == 1.0
         )
         assert store.meters.total(PRUNED_METRIC, {"replica": "replica-b"}) == 1.0
 
-        # A sweep that found nothing is still a sweep that ran.
+        # A sweep that found nothing is still an ``ok`` sweep, and the pruned
+        # counter stays put, so "sweeping but never deleting" is visible.
         assert store.prune_expired() == 0
         assert (
-            store.meters.total(PRUNE_SWEEPS_METRIC, {"outcome": "empty", "replica": "replica-b"})
-            == 1.0
+            store.meters.total(PRUNE_SWEEPS_METRIC, {"outcome": "ok", "replica": "replica-b"})
+            == 2.0
         )
+        assert store.meters.total(PRUNED_METRIC, {"replica": "replica-b"}) == 1.0
+        # Exactly one outcome per sweep: no sweep counts as two.
+        assert store.meters.total(PRUNE_SWEEPS_METRIC) == 2.0
 
     def test_skipped_sweep_is_counted_and_still_samples_the_ledger(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -406,6 +410,30 @@ class TestRetentionObservability:
             store.meters.total(PRUNE_SWEEPS_METRIC, {"outcome": "failed", "replica": "replica-c"})
             == 1.0
         )
+
+    def test_sweep_that_raises_after_deleting_counts_only_failed(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("CASEFILE_REPLICA_ID", "replica-d")
+        engine = _engine(tmp_path)
+        _insert_claim(engine, "expired", _hours_ago(200))
+        store = IdempotencyStore(engine)
+        pruner = IdempotencyPruner(store, interval_seconds=3600)
+
+        def _boom() -> float:
+            raise RuntimeError("database is locked")
+
+        # The delete wins, the sampling after it does not.
+        monkeypatch.setattr(store, "sample_ledger", _boom)
+
+        with pytest.raises(RuntimeError, match="locked"):
+            pruner.run_once()
+
+        assert (
+            store.meters.total(PRUNE_SWEEPS_METRIC, {"outcome": "failed", "replica": "replica-d"})
+            == 1.0
+        )
+        assert store.meters.total(PRUNE_SWEEPS_METRIC) == 1.0
 
 
 class TestScheduledPruner:

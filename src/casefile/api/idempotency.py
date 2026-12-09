@@ -202,27 +202,30 @@ class IdempotencyStore:
         over the next intervals instead of deleting in one burst.
 
         Each attempt records one ``prune_sweeps`` count labelled by outcome and
-        replica, then samples the ledger size and its oldest claim, so an
-        operator can see that retention works and which process did it.
+        replica, then samples the ledger size and its oldest claim, so a sweep
+        that never prunes is visible instead of only logged. The outcome is
+        ``ok`` when this replica ran the sweep (it may have found nothing),
+        ``skipped`` when another replica held the lock, and ``failed`` when the
+        sweep raised (counted by ``IdempotencyPruner.run_once``). The ``pruned``
+        counter still says how many rows an ``ok`` sweep removed.
         """
         cutoff = (now or datetime.now(UTC)) - timedelta(hours=self.ttl_hours)
         replica = replica_id()
         pruned = self._ledger.try_prune(cutoff, lock_key=PRUNE_ADVISORY_LOCK_KEY)
         if pruned is None:
             logger.debug("idempotency prune skipped: another replica holds the lock")
-            self.meters.record_counter(
-                PRUNE_SWEEPS_METRIC, 1.0, {"outcome": "skipped", REPLICA_LABEL: replica}
-            )
-            self.sample_ledger()
-            return 0
-        self.meters.record_counter(PRUNED_METRIC, float(pruned), {REPLICA_LABEL: replica})
+        else:
+            self.meters.record_counter(PRUNED_METRIC, float(pruned), {REPLICA_LABEL: replica})
+        # The outcome goes last, after the delete and the sampling: if either
+        # raises, this sweep is counted once as ``failed`` by run_once instead of
+        # once as ``ok`` and once as ``failed``.
+        self.sample_ledger()
         self.meters.record_counter(
             PRUNE_SWEEPS_METRIC,
             1.0,
-            {"outcome": "pruned" if pruned else "empty", REPLICA_LABEL: replica},
+            {"outcome": "skipped" if pruned is None else "ok", REPLICA_LABEL: replica},
         )
-        self.sample_ledger()
-        return pruned
+        return 0 if pruned is None else pruned
 
     def sample_ledger(self) -> float:
         """Record ledger size and oldest-claim age as gauges; returns the size.

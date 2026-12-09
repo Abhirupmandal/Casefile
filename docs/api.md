@@ -55,8 +55,9 @@ The sweep is observable through the `casefile.idempotency.replays`,
 `casefile.idempotency.conflicts` (labelled by `reason`),
 `casefile.idempotency.pruned` (labelled by `replica`) and
 `casefile.idempotency.prune_sweeps` counters. Each sweep attempt counts one
-`prune_sweeps` sample with `outcome` = `pruned`, `empty`, `skipped` (another
-replica held the lock) or `failed`, and the `replica` that ran it. The replica
+`prune_sweeps` sample with `outcome` = `ok` (this replica ran the sweep, even
+if it found nothing to delete), `skipped` (another replica held the lock) or
+`failed` (the sweep raised), and the `replica` that ran it. The replica
 is `CASEFILE_REPLICA_ID`, or the host name when that variable is unset.
 `casefile.idempotency.ledger_rows` and
 `casefile.idempotency.ledger_oldest_age_seconds` are gauges sampled by each
