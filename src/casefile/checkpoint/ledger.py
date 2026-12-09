@@ -11,16 +11,22 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import Engine
+from sqlalchemy import Engine, text
 from sqlalchemy.exc import IntegrityError
 
 from casefile.models.persistence import IdempotencyRecord, get_session_factory
+
+# Fixed advisory-lock key so every replica contends for the same lock. The value
+# is arbitrary but must never change, or two versions would stop excluding each
+# other during a rolling deploy. Postgres keys advisory locks by (database, key).
+PRUNE_ADVISORY_LOCK_KEY = 0x1D3E_0001
 
 
 class IdempotencyLedger:
     """Atomic claim/check ledger over the idempotency_ledger table."""
 
     def __init__(self, engine: Engine) -> None:
+        self._engine = engine
         self._sessions = get_session_factory(engine)
 
     def claim(
@@ -74,6 +80,39 @@ class IdempotencyLedger:
         the window a retried request is a new request, not a replay.
         """
         with self._sessions() as session:
+            deleted = (
+                session.query(IdempotencyRecord)
+                .filter(IdempotencyRecord.created_at < older_than)
+                .delete(synchronize_session=False)
+            )
+            session.commit()
+            return int(deleted)
+
+    def try_prune(self, older_than: datetime, *, lock_key: int) -> int | None:
+        """Prune only when this connection wins the advisory lock.
+
+        Every API replica runs its own sweep, so without a lock N replicas race
+        the same DELETE every interval: the losers block on row locks and then
+        find nothing left to delete. ``pg_try_advisory_xact_lock`` makes that a
+        skip instead of a wait, and because the lock is transactional it is
+        released by the same commit that ends the delete — no leak if the
+        process dies mid-sweep.
+
+        Returns the number of rows removed, or None when another replica holds
+        the lock (nothing was attempted, so callers must not count it as a
+        zero-row sweep). Non-Postgres engines have no advisory locks and no
+        second writer to exclude: SQLite already serializes writers.
+        """
+        if self._engine.dialect.name != "postgresql":
+            return self.prune(older_than)
+        with self._sessions() as session:
+            won = session.execute(
+                text("SELECT pg_try_advisory_xact_lock(:lock_key)"),
+                {"lock_key": lock_key},
+            ).scalar()
+            if not won:
+                session.rollback()
+                return None
             deleted = (
                 session.query(IdempotencyRecord)
                 .filter(IdempotencyRecord.created_at < older_than)

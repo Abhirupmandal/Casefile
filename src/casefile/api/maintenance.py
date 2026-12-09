@@ -31,7 +31,7 @@ class IdempotencyPruner:
     def __init__(
         self,
         store: IdempotencyStore,
-        interval_seconds: int = DEFAULT_PRUNE_INTERVAL_SECONDS,
+        interval_seconds: float = DEFAULT_PRUNE_INTERVAL_SECONDS,
     ) -> None:
         self._store = store
         self.interval_seconds = interval_seconds

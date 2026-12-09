@@ -22,7 +22,7 @@ from casefile.api.idempotency import (
     IdempotencyStore,
 )
 from casefile.api.maintenance import IdempotencyPruner
-from casefile.checkpoint.ledger import IdempotencyLedger
+from casefile.checkpoint.ledger import PRUNE_ADVISORY_LOCK_KEY, IdempotencyLedger
 from casefile.models.persistence import (
     IdempotencyRecord,
     get_engine,
@@ -177,6 +177,36 @@ class TestLedgerCounters:
             store.check("k1", _record_payload())
 
         assert store.meters.total(CONFLICTS_METRIC, {"reason": "no_response_body"}) == 1.0
+
+
+class TestPruneLock:
+    """Only one replica prunes per interval (the Postgres path is in
+    tests/integration/test_idempotency_prune_lock.py)."""
+
+    def test_non_postgres_engine_prunes_without_a_lock(self, tmp_path: Path) -> None:
+        engine = _engine(tmp_path)
+        _insert_claim(engine, "expired", _hours_ago(200))
+
+        pruned = IdempotencyLedger(engine).try_prune(
+            _hours_ago(72), lock_key=PRUNE_ADVISORY_LOCK_KEY
+        )
+
+        # SQLite has no advisory locks and one writer, so it must still prune.
+        assert pruned == 1
+
+    def test_sweep_skips_when_another_replica_holds_the_lock(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        engine = _engine(tmp_path)
+        _insert_claim(engine, "expired", _hours_ago(200))
+        monkeypatch.setattr(IdempotencyLedger, "try_prune", lambda *a, **k: None)
+
+        store = IdempotencyStore(engine)
+
+        # A skipped sweep is a no-op, not a zero-row prune, and nothing is lost.
+        assert store.prune_expired() == 0
+        assert store.meters.total(PRUNED_METRIC) == 0.0
+        assert IdempotencyLedger(engine).is_claimed("expired") is True
 
 
 class TestScheduledPruner:

@@ -10,14 +10,17 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from fastapi import HTTPException, status
 from pydantic import BaseModel
 
-from casefile.checkpoint.ledger import IdempotencyLedger
+from casefile.checkpoint.ledger import PRUNE_ADVISORY_LOCK_KEY, IdempotencyLedger
 from casefile.observability.meters import CasefileMeters
+
+logger = logging.getLogger(__name__)
 
 REPLAYS_METRIC = "casefile.idempotency.replays"
 CONFLICTS_METRIC = "casefile.idempotency.conflicts"
@@ -173,9 +176,16 @@ class IdempotencyStore:
         ``now`` is injectable so the sweep is testable without waiting out the
         window. A pruned key is claimable again: a retry arriving after
         retention is a new request rather than a replay of an expired one.
+
+        On Postgres the sweep first takes a fixed advisory lock, so with several
+        replicas only one deletes per interval and the rest return 0 at once
+        instead of queueing behind the same DELETE.
         """
         cutoff = (now or datetime.now(UTC)) - timedelta(hours=self.ttl_hours)
-        pruned = self._ledger.prune(cutoff)
+        pruned = self._ledger.try_prune(cutoff, lock_key=PRUNE_ADVISORY_LOCK_KEY)
+        if pruned is None:
+            logger.debug("idempotency prune skipped: another replica holds the lock")
+            return 0
         self.meters.record_counter(PRUNED_METRIC, float(pruned))
         return pruned
 

@@ -43,6 +43,9 @@ Claims are retained for `idempotency.ttl_hours` (default 72h) and then deleted b
 periodic sweep of the `idempotency_ledger` (`idempotency.prune_interval_seconds`,
 default hourly; `created_at` is indexed for it). A key older than the window is
 claimable again, so a retry after retention is a new request rather than a replay.
+On Postgres the sweep takes a fixed advisory lock, so with several replicas only
+one deletes per interval and the others return at once instead of queueing behind
+the same `DELETE`. The lock is released by the sweep's own commit.
 The sweep is observable through the `casefile.idempotency.replays`,
 `casefile.idempotency.conflicts` (labelled by `reason`) and
 `casefile.idempotency.pruned` counters.
