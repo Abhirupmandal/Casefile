@@ -288,7 +288,8 @@ class TestPruneStatement:
         # If the sweep stopped using the shared construct, the plan test would be
         # explaining a statement nothing runs.
         expected = str(prune_statement(cutoff).compile(dialect=engine.dialect))
-        assert executed == [expected]
+        assert executed[0] == expected
+        assert any("retention_audit_events" in s for s in executed)
 
 
 class TestPruneLock:

@@ -8,6 +8,7 @@ effects. Local SQLite transactions only — no distributed consensus.
 
 from __future__ import annotations
 
+import uuid
 from datetime import UTC, datetime
 from typing import Any, Callable, cast
 
@@ -231,10 +232,32 @@ class IdempotencyLedger:
                 break
         return deleted
 
+    def _write_retention_audit(
+        self,
+        session: Session,
+        target: str,
+        rows_deleted: int,
+        cutoff: datetime,
+    ) -> None:
+        """Write an immutable audit record for a retention sweep."""
+        from casefile.api.idempotency import replica_id
+        from casefile.models.persistence import RetentionAuditRecord
+
+        session.add(
+            RetentionAuditRecord(
+                audit_id=str(uuid.uuid4()),
+                target=target,
+                rows_deleted=rows_deleted,
+                cutoff=cutoff,
+                replica_id=replica_id(),
+            )
+        )
+
     def prune(
         self,
         older_than: datetime,
         *,
+        target: str = "idempotency",
         statement_fn: Callable[[datetime, int], Delete] = prune_statement,
         batch_size: int = DEFAULT_PRUNE_BATCH_SIZE,
         max_rows: int = DEFAULT_PRUNE_MAX_ROWS,
@@ -250,6 +273,7 @@ class IdempotencyLedger:
             deleted = self._delete_chunks(
                 session, statement_fn, older_than, batch_size=batch_size, max_rows=max_rows
             )
+            self._write_retention_audit(session, target, deleted, older_than)
             session.commit()
             return deleted
 
@@ -258,6 +282,7 @@ class IdempotencyLedger:
         older_than: datetime,
         *,
         lock_key: int,
+        target: str = "idempotency",
         statement_fn: Callable[[datetime, int], Delete] = prune_statement,
         batch_size: int = DEFAULT_PRUNE_BATCH_SIZE,
         max_rows: int = DEFAULT_PRUNE_MAX_ROWS,
@@ -280,7 +305,7 @@ class IdempotencyLedger:
         second writer to exclude: SQLite already serializes writers.
         """
         if self._engine.dialect.name != "postgresql":
-            return self.prune(older_than, statement_fn=statement_fn, batch_size=batch_size, max_rows=max_rows)
+            return self.prune(older_than, target=target, statement_fn=statement_fn, batch_size=batch_size, max_rows=max_rows)
         with self._sessions() as session:
             won = session.execute(
                 text("SELECT pg_try_advisory_xact_lock(:lock_key)"),
@@ -292,6 +317,7 @@ class IdempotencyLedger:
             deleted = self._delete_chunks(
                 session, statement_fn, older_than, batch_size=batch_size, max_rows=max_rows
             )
+            self._write_retention_audit(session, target, deleted, older_than)
             session.commit()
             return deleted
 
@@ -305,6 +331,7 @@ class IdempotencyLedger:
     ) -> int:
         return self.prune(
             older_than,
+            target="tool_invocations",
             statement_fn=tool_invocation_prune_statement,
             batch_size=batch_size,
             max_rows=max_rows,
@@ -321,6 +348,7 @@ class IdempotencyLedger:
         return self.try_prune(
             older_than,
             lock_key=lock_key,
+            target="tool_invocations",
             statement_fn=tool_invocation_prune_statement,
             batch_size=batch_size,
             max_rows=max_rows,
@@ -335,6 +363,7 @@ class IdempotencyLedger:
     ) -> int:
         return self.prune(
             older_than,
+            target="checkpoints",
             statement_fn=checkpoint_prune_statement,
             batch_size=batch_size,
             max_rows=max_rows,
@@ -351,6 +380,7 @@ class IdempotencyLedger:
         return self.try_prune(
             older_than,
             lock_key=lock_key,
+            target="checkpoints",
             statement_fn=checkpoint_prune_statement,
             batch_size=batch_size,
             max_rows=max_rows,
@@ -365,6 +395,7 @@ class IdempotencyLedger:
     ) -> int:
         return self.prune(
             older_than,
+            target="audit_events",
             statement_fn=audit_events_prune_statement,
             batch_size=batch_size,
             max_rows=max_rows,
@@ -381,6 +412,7 @@ class IdempotencyLedger:
         return self.try_prune(
             older_than,
             lock_key=lock_key,
+            target="audit_events",
             statement_fn=audit_events_prune_statement,
             batch_size=batch_size,
             max_rows=max_rows,

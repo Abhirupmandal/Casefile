@@ -391,7 +391,8 @@ class TestPruneStatement:
             event.remove(engine, "before_cursor_execute", _capture)
 
         expected = str(tool_invocation_prune_statement(cutoff).compile(dialect=engine.dialect))
-        assert executed == [expected]
+        assert executed[0] == expected
+        assert any("retention_audit_events" in s for s in executed)
 
     def test_checkpoint_sweep_executes_the_explained_statement(
         self, tmp_path: Path
@@ -419,7 +420,8 @@ class TestPruneStatement:
             event.remove(engine, "before_cursor_execute", _capture)
 
         expected = str(checkpoint_prune_statement(cutoff).compile(dialect=engine.dialect))
-        assert executed == [expected]
+        assert executed[0] == expected
+        assert any("retention_audit_events" in s for s in executed)
 
     def test_audit_event_sweep_executes_the_explained_statement(
         self, tmp_path: Path
@@ -446,4 +448,5 @@ class TestPruneStatement:
             event.remove(engine, "before_cursor_execute", _capture)
 
         expected = str(audit_events_prune_statement(cutoff).compile(dialect=engine.dialect))
-        assert executed == [expected]
+        assert executed[0] == expected
+        assert any("retention_audit_events" in s for s in executed)

@@ -109,6 +109,19 @@ class AuditEventRecord(Base):
     )
 
 
+class RetentionAuditRecord(Base):
+    """Immutable record of a retention sweep event for compliance proof."""
+
+    __tablename__ = "retention_audit_events"
+
+    audit_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    target: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    rows_deleted: Mapped[int] = mapped_column(Integer, nullable=False)
+    cutoff: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    replica_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    timestamp: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=_utcnow)
+
+
 class HumanApprovalRecord(Base):
     """Durable human approval state."""
 
