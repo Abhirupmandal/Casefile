@@ -38,7 +38,11 @@ per this document and ADR-008:
 - **Process wiring**: `create_app` builds one `Observability` handle per
   process (`src/casefile/api/telemetry.py`) and gives its `CasefileMeters` to
   the idempotency store, so replay, conflict and pruned-row counts are exported
-  instead of staying in a per-store in-memory bucket. Metrics push over OTLP to
+  instead of staying in a per-store in-memory bucket. Each retention sweep also
+  records `casefile.idempotency.prune_sweeps` (labelled `outcome` and
+  `replica`) and samples the `casefile.idempotency.ledger_rows` and
+  `casefile.idempotency.ledger_oldest_age_seconds` gauges; gauges are read at
+  export time and never query the database during a scrape. Metrics push over OTLP to
   `/v1/metrics` on the tracing collector base URL every 60 s; the handle is shut
   down from the API lifespan so the last export is flushed. The `test`
   environment never builds exporters, so the suite stays offline.

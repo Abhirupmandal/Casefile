@@ -47,8 +47,16 @@ On Postgres the sweep takes a fixed advisory lock, so with several replicas only
 one deletes per interval and the others return at once instead of queueing behind
 the same `DELETE`. The lock is released by the sweep's own commit.
 The sweep is observable through the `casefile.idempotency.replays`,
-`casefile.idempotency.conflicts` (labelled by `reason`) and
-`casefile.idempotency.pruned` counters.
+`casefile.idempotency.conflicts` (labelled by `reason`),
+`casefile.idempotency.pruned` (labelled by `replica`) and
+`casefile.idempotency.prune_sweeps` counters. Each sweep attempt counts one
+`prune_sweeps` sample with `outcome` = `pruned`, `empty`, `skipped` (another
+replica held the lock) or `failed`, and the `replica` that ran it. The replica
+is `CASEFILE_REPLICA_ID`, or the host name when that variable is unset.
+`casefile.idempotency.ledger_rows` and
+`casefile.idempotency.ledger_oldest_age_seconds` are gauges sampled by each
+sweep: they show that the ledger stays bounded and that its oldest claim is
+inside the window.
 
 ---
 

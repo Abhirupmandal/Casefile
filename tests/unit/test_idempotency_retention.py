@@ -18,9 +18,13 @@ from sqlalchemy import Engine, event
 
 from casefile.api.idempotency import (
     CONFLICTS_METRIC,
+    LEDGER_OLDEST_AGE_METRIC,
+    LEDGER_ROWS_METRIC,
+    PRUNE_SWEEPS_METRIC,
     PRUNED_METRIC,
     REPLAYS_METRIC,
     IdempotencyStore,
+    replica_id,
 )
 from casefile.api.maintenance import IdempotencyPruner
 from casefile.checkpoint.ledger import (
@@ -243,6 +247,93 @@ class TestPruneLock:
         assert store.prune_expired() == 0
         assert store.meters.total(PRUNED_METRIC) == 0.0
         assert IdempotencyLedger(engine).is_claimed("expired") is True
+
+
+class TestRetentionObservability:
+    """Gauges show the ledger stays bounded; the sweep counter shows who pruned."""
+
+    def test_gauges_report_remaining_rows_and_oldest_age(self, tmp_path: Path) -> None:
+        engine = _engine(tmp_path)
+        _insert_claim(engine, "expired", _hours_ago(200))
+        _insert_claim(engine, "fresh", _hours_ago(2))
+        store = IdempotencyStore(engine)
+
+        assert store.prune_expired() == 1
+
+        # The expired row is gone, so size and age agree with what remains: a
+        # deletion that reported success but freed nothing would show here.
+        assert store.meters.gauge(LEDGER_ROWS_METRIC) == 1.0
+        oldest_age = store.meters.gauge(LEDGER_OLDEST_AGE_METRIC)
+        assert oldest_age is not None
+        assert 7200 <= oldest_age < 7300
+
+    def test_empty_ledger_reports_zero_size_and_age(self, tmp_path: Path) -> None:
+        store = IdempotencyStore(_engine(tmp_path))
+
+        assert store.prune_expired() == 0
+
+        assert store.meters.gauge(LEDGER_ROWS_METRIC) == 0.0
+        assert store.meters.gauge(LEDGER_OLDEST_AGE_METRIC) == 0.0
+
+    def test_sweep_is_labelled_by_outcome_and_replica(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("CASEFILE_REPLICA_ID", "replica-b")
+        engine = _engine(tmp_path)
+        _insert_claim(engine, "expired", _hours_ago(200))
+        store = IdempotencyStore(engine)
+
+        assert store.prune_expired() == 1
+        assert (
+            store.meters.total(PRUNE_SWEEPS_METRIC, {"outcome": "pruned", "replica": "replica-b"})
+            == 1.0
+        )
+        assert store.meters.total(PRUNED_METRIC, {"replica": "replica-b"}) == 1.0
+
+        # A sweep that found nothing is still a sweep that ran.
+        assert store.prune_expired() == 0
+        assert (
+            store.meters.total(PRUNE_SWEEPS_METRIC, {"outcome": "empty", "replica": "replica-b"})
+            == 1.0
+        )
+
+    def test_skipped_sweep_is_counted_and_still_samples_the_ledger(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        engine = _engine(tmp_path)
+        _insert_claim(engine, "expired", _hours_ago(200))
+        monkeypatch.setattr(IdempotencyLedger, "try_prune", lambda *a, **k: None)
+        store = IdempotencyStore(engine)
+
+        assert store.prune_expired() == 0
+
+        assert (
+            store.meters.total(PRUNE_SWEEPS_METRIC, {"outcome": "skipped", "replica": replica_id()})
+            == 1.0
+        )
+        assert store.meters.total(PRUNED_METRIC) == 0.0
+        # Another replica may hold the lock, but the ledger is still visible.
+        assert store.meters.gauge(LEDGER_ROWS_METRIC) == 1.0
+
+    def test_failed_sweep_is_counted_then_raised(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("CASEFILE_REPLICA_ID", "replica-c")
+        store = IdempotencyStore(_engine(tmp_path))
+        pruner = IdempotencyPruner(store, interval_seconds=3600)
+
+        def _boom(*args: Any, **kwargs: Any) -> int:
+            raise RuntimeError("database is locked")
+
+        monkeypatch.setattr(store, "prune_expired", _boom)
+
+        with pytest.raises(RuntimeError, match="locked"):
+            pruner.run_once()
+
+        assert (
+            store.meters.total(PRUNE_SWEEPS_METRIC, {"outcome": "failed", "replica": "replica-c"})
+            == 1.0
+        )
 
 
 class TestScheduledPruner:

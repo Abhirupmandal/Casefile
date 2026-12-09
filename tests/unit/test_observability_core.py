@@ -264,7 +264,7 @@ class TestAcceptanceStoV:
     """S–V: exact metric set, cardinality, totals, unknown names."""
 
     def test_s_exact_metric_set(self) -> None:
-        assert len(METRIC_NAMES) == 19
+        assert len(METRIC_NAMES) == 22
         for name in (
             "casefile.workflow.runs",
             "casefile.workflow.duration",
@@ -285,6 +285,9 @@ class TestAcceptanceStoV:
             "casefile.idempotency.replays",
             "casefile.idempotency.conflicts",
             "casefile.idempotency.pruned",
+            "casefile.idempotency.prune_sweeps",
+            "casefile.idempotency.ledger_rows",
+            "casefile.idempotency.ledger_oldest_age_seconds",
         ):
             assert name in METRIC_NAMES
 
@@ -312,6 +315,17 @@ class TestAcceptanceStoV:
         snapshot = meters.snapshot()
         assert snapshot["casefile.workflow.runs{outcome=started}"] == 3.0
         assert snapshot["casefile.workflow.duration{outcome=done}"] == 150.0
+
+    def test_v_gauge_keeps_only_the_last_value(self) -> None:
+        meters = CasefileMeters()
+        meters.record_gauge("casefile.idempotency.ledger_rows", 10.0)
+        meters.record_gauge("casefile.idempotency.ledger_rows", 4.0)
+        assert meters.gauge("casefile.idempotency.ledger_rows") == 4.0
+        assert meters.gauge("casefile.idempotency.ledger_oldest_age_seconds") is None
+        with pytest.raises(ValueError, match="Unknown gauge"):
+            meters.record_gauge("casefile.workflow.runs", 1.0)
+        with pytest.raises(ValueError, match="Unknown histogram"):
+            meters.record_histogram("casefile.idempotency.ledger_rows", 1.0)
 
     def test_v_unknown_metric_rejected(self) -> None:
         meters = CasefileMeters()

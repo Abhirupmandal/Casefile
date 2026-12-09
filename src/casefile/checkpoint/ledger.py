@@ -11,7 +11,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any, cast
 
-from sqlalchemy import Delete, Engine, delete, text
+from sqlalchemy import Delete, Engine, delete, func, select, text
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.exc import IntegrityError
 
@@ -126,6 +126,19 @@ class IdempotencyLedger:
             deleted = int(result.rowcount)
             session.commit()
             return deleted
+
+    def stats(self) -> tuple[int, datetime | None]:
+        """Row count and age of the oldest claim, for the retention gauges.
+
+        One aggregate query instead of two: the sweep reports both numbers each
+        interval, which is how an operator sees that retention keeps the ledger
+        bounded instead of only trusting that the DELETE ran.
+        """
+        with self._sessions() as session:
+            rows, oldest = session.execute(
+                select(func.count(), func.min(IdempotencyRecord.created_at))
+            ).one()
+            return int(rows), oldest
 
     def lookup(self, idempotency_key: str) -> dict[str, Any] | None:
         """Owner metadata for a claimed key, or None when free."""

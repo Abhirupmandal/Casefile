@@ -48,6 +48,9 @@ METRIC_NAMES = (
     "casefile.idempotency.replays",
     "casefile.idempotency.conflicts",
     "casefile.idempotency.pruned",
+    "casefile.idempotency.prune_sweeps",
+    "casefile.idempotency.ledger_rows",
+    "casefile.idempotency.ledger_oldest_age_seconds",
 )
 
 _COUNTERS = frozenset(
@@ -65,6 +68,16 @@ _COUNTERS = frozenset(
         "casefile.idempotency.replays",
         "casefile.idempotency.conflicts",
         "casefile.idempotency.pruned",
+        "casefile.idempotency.prune_sweeps",
+    }
+)
+
+# Last-value gauges: how large the ledger is and how old its oldest claim is.
+# Recorded by the retention sweep, read at export time.
+_GAUGES = frozenset(
+    {
+        "casefile.idempotency.ledger_rows",
+        "casefile.idempotency.ledger_oldest_age_seconds",
     }
 )
 
@@ -83,6 +96,7 @@ class CasefileMeters:
     def __init__(self, meter: Any | None = None) -> None:
         self._meter = meter
         self._counters: dict[tuple[str, tuple[tuple[str, str], ...]], float] = {}
+        self._gauges: dict[tuple[str, tuple[tuple[str, str], ...]], float] = {}
         self._instruments: dict[str, Any] = {}
         if meter is not None:
             self._build_instruments(meter)
@@ -92,6 +106,13 @@ class CasefileMeters:
             for name in METRIC_NAMES:
                 if name in _COUNTERS:
                     self._instruments[name] = meter.create_counter(name)
+                elif name in _GAUGES:
+                    # A gauge is read when metrics are exported, not when it is
+                    # recorded: the callback returns the last value the sweep
+                    # stored, so a scrape never queries the database.
+                    self._instruments[name] = meter.create_observable_gauge(
+                        name, callbacks=[self._gauge_callback(name)]
+                    )
                 elif name.endswith("duration") or name.endswith("wait_duration"):
                     self._instruments[name] = meter.create_histogram(name, unit="ms")
                 else:
@@ -119,7 +140,7 @@ class CasefileMeters:
         self, name: str, value: float, labels: dict[str, str] | None = None
     ) -> None:
         """Record a histogram measurement (unknown names rejected)."""
-        if name not in METRIC_NAMES or name in _COUNTERS:
+        if name not in METRIC_NAMES or name in _COUNTERS or name in _GAUGES:
             raise ValueError(f"Unknown histogram metric {name!r}")
         key = self._key(name, labels or {})
         self._counters[key] = self._counters.get(key, 0.0) + value
@@ -127,6 +148,33 @@ class CasefileMeters:
         if instrument is not None:
             with suppress(Exception):
                 instrument.record(value, dict(key[1]))
+
+    def _gauge_callback(self, name: str) -> Any:
+        """Export callback: yield the last value recorded for ``name``."""
+        from opentelemetry.metrics import Observation
+
+        def _observe(_options: Any) -> list[Any]:
+            return [
+                Observation(value, dict(labels))
+                for (metric, labels), value in list(self._gauges.items())
+                if metric == name
+            ]
+
+        return _observe
+
+    def record_gauge(self, name: str, value: float, labels: dict[str, str] | None = None) -> None:
+        """Store the current value of a gauge (unknown names rejected).
+
+        A gauge has no history here: each call replaces the last value, which
+        is what an export reads. No instrument is written per call.
+        """
+        if name not in _GAUGES:
+            raise ValueError(f"Unknown gauge metric {name!r}")
+        self._gauges[self._key(name, labels or {})] = value
+
+    def gauge(self, name: str, labels: dict[str, str] | None = None) -> float | None:
+        """Last recorded gauge value, or None when it was never recorded."""
+        return self._gauges.get(self._key(name, labels or {}))
 
     def total(self, name: str, labels: dict[str, str] | None = None) -> float:
         """In-memory total for one metric/label set (tests, debugging)."""

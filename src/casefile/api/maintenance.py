@@ -39,11 +39,21 @@ class IdempotencyPruner:
     def run_once(self) -> int:
         """Prune once and return the number of rows deleted.
 
-        Raises on database errors; ``run_forever`` logs them and keeps the
-        schedule, so one failed sweep (an upgrade in flight, a locked SQLite
-        file) never disables retention for the life of the process.
+        Raises after counting the failed outcome; ``run_forever`` logs errors and
+        keeps the schedule, so one failed sweep (an upgrade in flight, a locked
+        SQLite file) never disables retention for the life of the process. The
+        failure is counted so a sweep that never succeeds is visible instead of
+        only written to the log.
         """
-        return self._store.prune_expired()
+        try:
+            return self._store.prune_expired()
+        except Exception:
+            from casefile.api.idempotency import PRUNE_SWEEPS_METRIC, REPLICA_LABEL, replica_id
+
+            self._store.meters.record_counter(
+                PRUNE_SWEEPS_METRIC, 1.0, {"outcome": "failed", REPLICA_LABEL: replica_id()}
+            )
+            raise
 
     async def run_forever(self) -> None:
         """Prune every ``interval_seconds`` until cancelled."""

@@ -11,6 +11,8 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import os
+import socket
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -25,6 +27,20 @@ logger = logging.getLogger(__name__)
 REPLAYS_METRIC = "casefile.idempotency.replays"
 CONFLICTS_METRIC = "casefile.idempotency.conflicts"
 PRUNED_METRIC = "casefile.idempotency.pruned"
+# One sweep per interval per replica: the outcome says whether retention ran
+# (pruned / empty), was skipped because another replica held the lock, or
+# failed; the replica label says which process it was.
+PRUNE_SWEEPS_METRIC = "casefile.idempotency.prune_sweeps"
+LEDGER_ROWS_METRIC = "casefile.idempotency.ledger_rows"
+LEDGER_OLDEST_AGE_METRIC = "casefile.idempotency.ledger_oldest_age_seconds"
+# Which process pruned. Bounded (one value per replica), so it is safe as a label.
+REPLICA_LABEL = "replica"
+
+
+def replica_id() -> str:
+    """Identity of this process in metrics: ``CASEFILE_REPLICA_ID`` or the host name."""
+    configured = os.environ.get("CASEFILE_REPLICA_ID", "").strip()
+    return configured or socket.gethostname() or "unknown"
 
 
 class CachedResponse(BaseModel):
@@ -180,14 +196,46 @@ class IdempotencyStore:
         On Postgres the sweep first takes a fixed advisory lock, so with several
         replicas only one deletes per interval and the rest return 0 at once
         instead of queueing behind the same DELETE.
+
+        Each attempt records one ``prune_sweeps`` count labelled by outcome and
+        replica, then samples the ledger size and its oldest claim, so an
+        operator can see that retention works and which process did it.
         """
         cutoff = (now or datetime.now(UTC)) - timedelta(hours=self.ttl_hours)
+        replica = replica_id()
         pruned = self._ledger.try_prune(cutoff, lock_key=PRUNE_ADVISORY_LOCK_KEY)
         if pruned is None:
             logger.debug("idempotency prune skipped: another replica holds the lock")
+            self.meters.record_counter(
+                PRUNE_SWEEPS_METRIC, 1.0, {"outcome": "skipped", REPLICA_LABEL: replica}
+            )
+            self.sample_ledger()
             return 0
-        self.meters.record_counter(PRUNED_METRIC, float(pruned))
+        self.meters.record_counter(PRUNED_METRIC, float(pruned), {REPLICA_LABEL: replica})
+        self.meters.record_counter(
+            PRUNE_SWEEPS_METRIC,
+            1.0,
+            {"outcome": "pruned" if pruned else "empty", REPLICA_LABEL: replica},
+        )
+        self.sample_ledger()
         return pruned
+
+    def sample_ledger(self) -> float:
+        """Record ledger size and oldest-claim age as gauges; returns the size.
+
+        Size alone would look healthy on a busy day; age is what proves the
+        sweep keeps up with the window. Both are read after a sweep (including a
+        skipped one), so every replica reports the shared ledger.
+        """
+        rows, oldest = self._ledger.stats()
+        self.meters.record_gauge(LEDGER_ROWS_METRIC, float(rows))
+        age_seconds = 0.0
+        if oldest is not None:
+            if oldest.tzinfo is None:  # SQLite returns naive datetimes
+                oldest = oldest.replace(tzinfo=UTC)
+            age_seconds = max(0.0, (datetime.now(UTC) - oldest).total_seconds())
+        self.meters.record_gauge(LEDGER_OLDEST_AGE_METRIC, age_seconds)
+        return float(rows)
 
 
 def get_idempotency_store(engine: Any) -> IdempotencyStore:
