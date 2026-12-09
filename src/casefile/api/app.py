@@ -153,8 +153,19 @@ def create_app(
     # Bind to the service's engine: create_app() may be called without one, and
     # an unbound store cannot claim or replay anything.
     from casefile.api.idempotency import IdempotencyStore
+    from casefile.api.telemetry import configure_app_observability
 
-    idempotency_store = IdempotencyStore(service.engine, ttl_hours=app_config.idempotency.ttl_hours)
+    # Build the process-wide tracer/meter providers before the store exists, and
+    # give the store the meters they own: a store with its own in-memory
+    # CasefileMeters counts replays, conflicts and pruned rows where no
+    # collector can see them.
+    observability = configure_app_observability(app_config)
+
+    idempotency_store = IdempotencyStore(
+        service.engine,
+        ttl_hours=app_config.idempotency.ttl_hours,
+        meters=observability.meters,
+    )
     set_idempotency_store(idempotency_store)
 
     from collections.abc import AsyncIterator
@@ -185,6 +196,10 @@ def create_app(
             svc = get_api_service()
             if svc is not None:
                 svc.close()
+            # Last, so a pending metric export is flushed after the work that
+            # produced it. Disabled handles have nothing to flush.
+            if observability.enabled:
+                observability.shutdown()
 
     app = FastAPI(
         title="CASEFILE Adjudication Platform API",

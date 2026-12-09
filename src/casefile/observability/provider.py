@@ -18,6 +18,10 @@ from casefile.observability.tracer import OtelTracer
 
 logger = logging.getLogger(__name__)
 
+# Metrics are pushed, not scraped: one export per minute keeps the collector
+# load low while staying well inside a typical scrape interval.
+DEFAULT_METRIC_EXPORT_INTERVAL_MS = 60_000
+
 
 class Observability:
     """Configured tracer + meters handle with graceful shutdown."""
@@ -71,6 +75,28 @@ def _otlp_endpoint(config: ObservabilityConfig) -> str:
     return "http://localhost:4318"
 
 
+def _otlp_metrics_endpoint(config: ObservabilityConfig) -> str:
+    """Signals share one collector base URL; only the path differs."""
+    return _otlp_endpoint(config).rstrip("/") + "/v1/metrics"
+
+
+def _otlp_metric_reader(config: ObservabilityConfig) -> Any | None:
+    """Periodic OTLP push reader, or None when the exporter is unavailable."""
+    try:
+        from opentelemetry.exporter.otlp.proto.http.metric_exporter import (
+            OTLPMetricExporter,
+        )
+        from opentelemetry.sdk.metrics.export import PeriodicExportingMetricReader
+
+        return PeriodicExportingMetricReader(
+            OTLPMetricExporter(endpoint=_otlp_metrics_endpoint(config)),
+            export_interval_millis=DEFAULT_METRIC_EXPORT_INTERVAL_MS,
+        )
+    except Exception:
+        logger.debug("OTLP metric exporter unavailable; counters stay local", exc_info=True)
+        return None
+
+
 def configure_observability(config: ObservabilityConfig) -> Observability:
     """Build tracing + metrics from app config, degrading gracefully.
 
@@ -114,8 +140,22 @@ def configure_observability(config: ObservabilityConfig) -> Observability:
     try:
         from opentelemetry import metrics as metrics_api
         from opentelemetry.sdk.metrics import MeterProvider
+        from opentelemetry.sdk.resources import Resource
 
-        meter_provider = MeterProvider()
+        # A MeterProvider with no reader accepts every measurement and exports
+        # none of them, so an enabled-but-unread provider is worse than none:
+        # the counters look live and are silently lost. Attach the push reader
+        # whenever metrics are on, and degrade to in-memory totals only if the
+        # exporter cannot be built.
+        metric_readers: list[Any] = []
+        if metrics_enabled:
+            reader = _otlp_metric_reader(config)
+            if reader is not None:
+                metric_readers.append(reader)
+        meter_provider = MeterProvider(
+            resource=Resource.create({"service.name": service_name}),
+            metric_readers=metric_readers,
+        )
         metrics_api.set_meter_provider(meter_provider)
         sdk_meter = meter_provider.get_meter(service_name)
         meters = CasefileMeters(meter=sdk_meter if metrics_enabled else None)

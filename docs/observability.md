@@ -35,6 +35,13 @@ per this document and ADR-008:
   `config/test.yaml` disables OTLP).
 - **Stack**: OTLP HTTP → Jaeger (docker-compose, ports 4317/4318,
   UI 16686); Prometheus metrics endpoint reserved in config.
+- **Process wiring**: `create_app` builds one `Observability` handle per
+  process (`src/casefile/api/telemetry.py`) and gives its `CasefileMeters` to
+  the idempotency store, so replay, conflict and pruned-row counts are exported
+  instead of staying in a per-store in-memory bucket. Metrics push over OTLP to
+  `/v1/metrics` on the tracing collector base URL every 60 s; the handle is shut
+  down from the API lifespan so the last export is flushed. The `test`
+  environment never builds exporters, so the suite stays offline.
 
 Proven by `tests/unit/test_observability_core.py` (full Phase 10
 acceptance matrix A–AC: config, TraceContext, sanitize, tracer, meters,
