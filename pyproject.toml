@@ -28,7 +28,7 @@ alembic = "^1.13"
 
 # Caching
 redis = "^5.0"
-hiredis = "^2.3"
+hiredis = "^3.5"
 
 # Observability
 structlog = "^24.4"
