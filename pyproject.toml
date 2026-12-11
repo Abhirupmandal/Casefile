@@ -59,7 +59,7 @@ pytest = "^9.0.3"
 pytest-asyncio = "^1.5"
 pytest-cov = "^7.1"
 pytest-mock = "^3.17"
-faker = "^30.0"
+faker = "^40.69"
 
 # Code quality
 ruff = "^0.17"
